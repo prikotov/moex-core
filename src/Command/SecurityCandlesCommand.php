@@ -53,7 +53,7 @@ final class SecurityCandlesCommand extends Command
         $result = $this->candleService->getCandles($ticker, $from, $to, $interval);
 
         if (!$result->success) {
-            $output->writeln(sprintf('<error>Error: %s</error>', $result->error));
+            $output->writeln(sprintf('<error>Error: %s</error>', $result->error ?? 'unknown error'));
             return Command::FAILURE;
         }
 
