@@ -4,9 +4,8 @@ declare(strict_types=1);
 
 namespace Moex\Core\Service\Engine;
 
-use JsonException;
+use Moex\Core\Component\Moex\IssBlocks;
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
-use Moex\Core\Exception\InfrastructureException;
 use Moex\Core\Service\Engine\Dto\EngineDescriptionRawDto;
 use Override;
 
@@ -25,64 +24,14 @@ final class EngineDescriptionService implements EngineDescriptionServiceInterfac
             [$engine],
             []
         );
+        $context = sprintf(' (engine: %s)', $engine);
 
-        try {
-            $data = json_decode($content ?? '', true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException $e) {
-            throw new InfrastructureException(
-                sprintf(
-                    'Failed to decode MOEX ISS engine description response (engine: %s): %s',
-                    $engine,
-                    $e->getMessage()
-                ),
-                previous: $e
-            );
-        }
-
-        if (!is_array($data)) {
-            throw new InfrastructureException(sprintf(
-                'MOEX ISS engine description response is not an array (engine: %s)',
-                $engine
-            ));
-        }
+        $data = IssBlocks::decode($content ?? '', 'engine description', $context);
 
         return new EngineDescriptionRawDto(
-            engine: $this->findBlockRows($data, 'engine', $engine),
-            timetable: $this->findBlockRows($data, 'timetable', $engine),
-            dailytable: $this->findBlockRows($data, 'dailytable', $engine),
+            engine: IssBlocks::rows($data, 'engine', 'engine description', $context),
+            timetable: IssBlocks::rows($data, 'timetable', 'engine description', $context),
+            dailytable: IssBlocks::rows($data, 'dailytable', 'engine description', $context),
         );
-    }
-
-    /**
-     * @param array<array-key, mixed> $data
-     *
-     * @return list<array<string, null|scalar>>
-     */
-    private function findBlockRows(array $data, string $blockName, string $engine): array
-    {
-        foreach ($data as $element) {
-            if (!is_array($element) || !array_key_exists($blockName, $element)) {
-                continue;
-            }
-
-            $rows = $element[$blockName];
-
-            if (!is_array($rows)) {
-                throw new InfrastructureException(sprintf(
-                    'Block "%s" is not a list of rows in MOEX ISS engine description response (engine: %s)',
-                    $blockName,
-                    $engine
-                ));
-            }
-
-            /** @var list<array<string, null|scalar>> $rows */
-            return $rows;
-        }
-
-        throw new InfrastructureException(sprintf(
-            'Block "%s" not found in MOEX ISS engine description response (engine: %s)',
-            $blockName,
-            $engine
-        ));
     }
 }
