@@ -95,6 +95,8 @@ GET /engines/stock/trading.json
 ### 5. История индекса (свечи)
 **Оценка:** 3h
 
+Не заменяется разделом 6: здесь свечи индекса (`candles`, reference 35), а не ряд `history` (reference 63). Остаётся открытым.
+
 **Endpoint:**
 ```
 GET /engines/stock/markets/index/securities/{INDEXID}/candles.json
@@ -150,6 +152,20 @@ GET /history/engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}
 
 ---
 
+### 7. `IssBlocks::rows()`: проверять, что блок — список
+**Оценка:** 1h
+
+Унаследовано от прежних `findBlockRows()` и зафиксировано при ревью PR #13: проверяется только `is_array`, поэтому
+ассоциативный блок (например, plain-ответ `{columns, data}` без `iss.json=extended` или `{}`) вернётся как «строки»,
+а тип `list<array<string, null|scalar>>` в DTO введёт потребителя в заблуждение.
+
+**Задачи:**
+- [ ] `IssBlocks::rows()`: после `is_array` проверять `array_is_list` и бросать `InfrastructureException` с тем же текстом «is not a list of rows»
+- [ ] Тесты для всех потребителей: `IndexAnalyticsService`, `EngineDescriptionService`, `IndexHistoryService`
+- [ ] Сверить потребителей в `stocks2` (`FetchMoexIndexesService`, `FetchMoexWorkdaysService`): блок `{}` вместо списка сегодня не встречается в живых ответах
+
+---
+
 ## Структура сервисов
 
 Актуально на 2026-12-06:
@@ -177,7 +193,7 @@ src/Service/
 | `candles <ticker>` | Исторические свечи | P0 | |
 | `index:weight <ticker> <index>` | Вес в индексе | P0 | |
 | `schedule` | Торговый календарь | P1 | ✅ |
-| `index:history <index>` | История индекса | P1 | библиотечно (`IndexHistoryService`), CLI-команды нет |
+| `index:history <index>` | Свечи индекса (раздел 5) | P1 | не начато; ряд `history` (reference 63) доступен библиотечно — `IndexHistoryService`, CLI-команды нет |
 | `index:composition <index>` | Состав индекса | P1 | |
 
 ---
@@ -190,4 +206,4 @@ src/Service/
 | P1 | 2 задачи | 5h |
 | **Всего** | **5 задач** | **12h** |
 
-Вне начального плана (по запросу consuming-проектов): раздел 2 (сектор инструмента) и раздел 6 (история индексов ISS, reference 61/63) — сделаны 2026-12-06.
+Вне начального плана (по запросу consuming-проектов): раздел 6 (история индексов ISS, reference 61/63) — сделан 2026-12-06 (PR #13); раздел 2 (сектор инструмента) — сделан 2026-12-06 (PR #12).

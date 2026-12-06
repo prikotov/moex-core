@@ -209,15 +209,16 @@ final class IndexHistoryServiceTest extends TestCase
     }
 
     /**
-     * Сервис не сортирует и не переставляет строки: порядок страниц ISS (по возрастанию даты,
-     * проверено живьём 2026-12-06 17:33 +07:00) сохраняется как есть.
+     * Сервис не сортирует и не переставляет строки: порядок страниц ISS сохраняется как есть
+     * (живой ISS отдаёт по возрастанию даты — проверено 2026-12-06 17:33 +07:00; строки в payload
+     * намеренно в обратном порядке, чтобы тест отличал «не сортирует» от «сортирует»).
      */
     public function testGetIndexHistoryPageKeepsRowsInReturnedOrder(): void
     {
         $payload = <<<'JSON'
             [{"charsetinfo":{"name":"utf-8"}},{"history":[
-              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-22","CLOSE":100.5},
-              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-23","CLOSE":101.5}],
+              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-23","CLOSE":101.5},
+              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-22","CLOSE":100.5}],
               "history.cursor":[{"INDEX":0,"TOTAL":7311,"PAGESIZE":100}]}]
             JSON;
         $this->moexComponent
@@ -227,8 +228,8 @@ final class IndexHistoryServiceTest extends TestCase
 
         $result = $this->service->getIndexHistoryPage('IMOEX', 'SNDX');
 
-        $this->assertSame(['1997-09-22', '1997-09-23'], array_column($result->history, 'TRADEDATE'));
-        $this->assertSame([100.5, 101.5], array_column($result->history, 'CLOSE'));
+        $this->assertSame(['1997-09-23', '1997-09-22'], array_column($result->history, 'TRADEDATE'));
+        $this->assertSame([101.5, 100.5], array_column($result->history, 'CLOSE'));
         $this->assertSame([['INDEX' => 0, 'TOTAL' => 7311, 'PAGESIZE' => 100]], $result->cursor);
     }
 
