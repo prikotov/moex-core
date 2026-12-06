@@ -185,8 +185,51 @@ final class IndexHistoryServiceTest extends TestCase
             ->method('getContent');
 
         $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Index history page start must be non-negative, -1 given');
 
         $this->service->getIndexHistoryPage('IMOEX', 'SNDX', null, -1);
+    }
+
+    public function testGetIndexHistoryPageThrowsWhenHistoryCursorBlockIsNotAListOfRows(): void
+    {
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},{"history":[],"history.cursor":"not-a-list"}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($payload);
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage(
+            'Block "history.cursor" is not a list of rows in MOEX ISS index history page response' . self::CONTEXT
+        );
+
+        $this->service->getIndexHistoryPage('IMOEX', 'SNDX');
+    }
+
+    /**
+     * Сервис не сортирует и не переставляет строки: порядок страниц ISS (по возрастанию даты,
+     * проверено живьём 2026-12-06 17:33 +07:00) сохраняется как есть.
+     */
+    public function testGetIndexHistoryPageKeepsRowsInReturnedOrder(): void
+    {
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},{"history":[
+              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-22","CLOSE":100.5},
+              {"BOARDID":"SNDX","SECID":"IMOEX","TRADEDATE":"1997-09-23","CLOSE":101.5}],
+              "history.cursor":[{"INDEX":0,"TOTAL":7311,"PAGESIZE":100}]}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($payload);
+
+        $result = $this->service->getIndexHistoryPage('IMOEX', 'SNDX');
+
+        $this->assertSame(['1997-09-22', '1997-09-23'], array_column($result->history, 'TRADEDATE'));
+        $this->assertSame([100.5, 101.5], array_column($result->history, 'CLOSE'));
+        $this->assertSame([['INDEX' => 0, 'TOTAL' => 7311, 'PAGESIZE' => 100]], $result->cursor);
     }
 
     public function testGetIndexHistoryPageThrowsWhenHistoryBlockMissing(): void
@@ -288,6 +331,108 @@ final class IndexHistoryServiceTest extends TestCase
         );
 
         $this->service->getIndexHistoryPage('IMOEX', 'SNDX');
+    }
+
+    public function testGetIndexHistoryDatesThrowsWhenDatesBlockIsNotAListOfRows(): void
+    {
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},{"dates":"not-a-list"}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($payload);
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage(
+            'Block "dates" is not a list of rows in MOEX ISS index history dates response' . self::CONTEXT
+        );
+
+        $this->service->getIndexHistoryDates('IMOEX', 'SNDX');
+    }
+
+    public function testGetIndexHistoryDatesThrowsWhenResponseIsNotAnArray(): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn('42');
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage('MOEX ISS index history dates response is not an array' . self::CONTEXT);
+
+        $this->service->getIndexHistoryDates('IMOEX', 'SNDX');
+    }
+
+    public function testGetIndexHistoryDatesThrowsOnInvalidJson(): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn('{not-json');
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage(
+            'Failed to decode MOEX ISS index history dates response' . self::CONTEXT . ': Syntax error'
+        );
+
+        $this->service->getIndexHistoryDates('IMOEX', 'SNDX');
+    }
+
+    public function testGetIndexHistoryDatesSubstitutesEngineAndMarketIntoPath(): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(self::DATES_PATH, ['currency', 'index', 'SNDX', 'IMOEX'], [])
+            ->willReturn(self::NO_HISTORY_DATES_PAYLOAD);
+
+        $result = $this->service->getIndexHistoryDates('IMOEX', 'SNDX', 'currency', 'index');
+
+        $this->assertSame([['from' => null, 'till' => null]], $result->dates);
+        $this->assertSame(
+            'history/engines/currency/markets/index/boards/SNDX/securities/IMOEX/dates',
+            $result->request['path']
+        );
+    }
+
+    /** @return iterable<string, array{null|string}> */
+    public static function emptyComponentContentProvider(): iterable
+    {
+        yield 'null' => [null];
+        yield 'empty string' => [''];
+    }
+
+    /** @dataProvider emptyComponentContentProvider */
+    public function testGetIndexHistoryPageThrowsOnEmptyComponentContent(?string $content): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($content);
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage(
+            'Failed to decode MOEX ISS index history page response' . self::CONTEXT . ': Syntax error'
+        );
+
+        $this->service->getIndexHistoryPage('IMOEX', 'SNDX');
+    }
+
+    /** @dataProvider emptyComponentContentProvider */
+    public function testGetIndexHistoryDatesThrowsOnEmptyComponentContent(?string $content): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($content);
+
+        $this->expectException(InfrastructureException::class);
+        $this->expectExceptionMessage(
+            'Failed to decode MOEX ISS index history dates response' . self::CONTEXT . ': Syntax error'
+        );
+
+        $this->service->getIndexHistoryDates('IMOEX', 'SNDX');
     }
 
     public function testGetIndexHistoryPageRethrowsComponentExceptionAsIs(): void

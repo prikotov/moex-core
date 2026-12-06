@@ -10,12 +10,13 @@ use Moex\Core\Exception\InfrastructureException;
 /**
  * Общий разбор ответа ISS в extended-виде: [{charsetinfo}, {блок: [строки]}, ...].
  * Декодирует JSON и находит блок строк; строки возвращаются как есть, без кастов.
- * $response — название ответа, $context — уточнение запроса, например " (index: IMOEX)";
- * оба входят в тексты исключений.
  */
 final class IssBlocks
 {
     /**
+     * @param string $response название ответа, входит в тексты исключений
+     * @param string $context уточнение запроса, например " (index: IMOEX)"; входит в тексты исключений
+     *
      * @return array<array-key, mixed>
      */
     public static function decode(string $content, string $response, string $context = ''): array
@@ -47,6 +48,8 @@ final class IssBlocks
 
     /**
      * @param array<array-key, mixed> $data
+     * @param string $response название ответа, входит в тексты исключений
+     * @param string $context уточнение запроса; входит в тексты исключений
      *
      * @return list<array<string, null|scalar>>
      */
