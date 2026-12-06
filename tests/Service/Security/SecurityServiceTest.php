@@ -6,6 +6,7 @@ namespace Moex\Core\Tests\Service\Security;
 
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Exception\InfrastructureException;
+use Moex\Core\Service\IssDate;
 use Moex\Core\Service\Security\SecurityService;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -38,6 +39,32 @@ final class SecurityServiceTest extends TestCase
                     ['name' => 'FACEVALUE', 'value' => '3'],
                     ['name' => 'FACEUNIT', 'value' => 'RUB'],
                     ['name' => 'ISSUESIZE', 'value' => '21574696000'],
+                    ['name' => 'TYPE', 'value' => 'common_share'],
+                    ['name' => 'ISSUENAME', 'value' => 'ПАО Сбербанк'],
+                    ['name' => 'EMITTER_ID', 'value' => '1052'],
+                ],
+                // Живой блок boards: 51 площадка, основная TQBR не первая в ответе ISS.
+                'boards' => [
+                    [
+                        'boardid' => 'TQBR',
+                        'title' => 'Т+: Акции и ДР - безадрес.',
+                        'engine' => 'stock',
+                        'market' => 'shares',
+                        'is_traded' => 1,
+                        'is_primary' => 1,
+                        'currencyid' => 'RUB',
+                        'decimals' => 2,
+                    ],
+                    [
+                        'boardid' => 'TQBS',
+                        'title' => 'Т+: Акции и ДР - (b)',
+                        'engine' => 'stock',
+                        'market' => 'shares',
+                        'is_traded' => 0,
+                        'is_primary' => 0,
+                        'currencyid' => 'RUB',
+                        'decimals' => 2,
+                    ],
                 ],
             ],
         ]);
@@ -45,7 +72,7 @@ final class SecurityServiceTest extends TestCase
         $this->moexComponent
             ->expects($this->once())
             ->method('getContent')
-            ->with('securities/%s', ['SBER'], ['iss.only' => 'description'])
+            ->with('securities/%s', ['SBER'], ['iss.only' => 'description,boards'])
             ->willReturn($json);
 
         $result = $this->service->getSpecification('SBER');
@@ -67,6 +94,17 @@ final class SecurityServiceTest extends TestCase
         $this->assertSame('3', $spec->faceValue);
         $this->assertSame('RUB', $spec->faceUnit);
         $this->assertSame(21574696000, $spec->issueSize);
+        $this->assertSame('common_share', $spec->type);
+        $this->assertSame('ПАО Сбербанк', $spec->issuer);
+        $this->assertSame('1052', $spec->emitentId);
+        $this->assertSame('10301481B', $spec->description['REGNUMBER']);
+        $this->assertCount(2, $spec->boards);
+        $this->assertNotNull($spec->primaryBoard);
+        $this->assertSame('TQBR', $spec->primaryBoard->boardId);
+        $this->assertSame(
+            ['path' => 'securities/SBER', 'query' => ['iss.only' => 'description,boards']],
+            $result->request
+        );
     }
 
     public function testGetSpecificationReturnsErrorOnException(): void
@@ -106,8 +144,11 @@ final class SecurityServiceTest extends TestCase
                         'LOW' => '265.50',
                         'HIGH' => '270.00',
                         'LAST' => '269.00',
-                        'VALTODAY' => '15000000000',
+                        'VALTODAY' => '15000000000.75',
+                        'VOLTODAY' => '5500',
+                        'NUMTRADES' => '1200',
                         'TIME' => '18:39:59',
+                        'SYSTIME' => '2024-01-16 18:40:01',
                     ],
                 ],
             ],
@@ -138,6 +179,244 @@ final class SecurityServiceTest extends TestCase
         $this->assertSame(270.0, $market->high);
         $this->assertSame(269.0, $market->last);
         $this->assertSame(15000000000, $market->valToday);
+        $this->assertSame(15000000000.75, $market->valueToday);
+        $this->assertSame(5500.0, $market->volumeToday);
+        $this->assertSame(1200.0, $market->numTrades);
+        $this->assertSame('2024-01-16 18:40:01', $market->systime);
+    }
+
+    public function testGetTradeDataUsesEngineMarketAndBoardInPath(): void
+    {
+        $json = json_encode(
+            [1 => ['marketdata' => [['SECID' => 'RU000A10BK17', 'LAST' => '101.2']]]],
+            JSON_THROW_ON_ERROR
+        );
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(
+                'engines/%s/markets/%s/boards/%s/securities/%s',
+                ['stock', 'bonds', 'TQCB', 'RU000A10BK17'],
+                self::callback(static fn (array $query): bool => $query['iss.only'] === 'securities,marketdata'
+                    && str_contains($query['marketdata.columns'], 'SYSTIME')
+                    && str_contains($query['securities.columns'], 'DECIMALS'))
+            )
+            ->willReturn($json);
+
+        $result = $this->service->getTradeData('RU000A10BK17', 'stock', 'bonds', 'TQCB');
+
+        $this->assertTrue($result->success);
+        $this->assertSame(
+            'engines/stock/markets/bonds/boards/TQCB/securities/RU000A10BK17',
+            $result->request['path'] ?? null
+        );
+    }
+
+    public function testGetTradeDataReportsBoardWhenBlocksAreEmpty(): void
+    {
+        // Неизвестный SECID: ISS отвечает 200 и пустые блоки, не 404.
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn(json_encode([1 => ['securities' => [], 'marketdata' => []]]));
+
+        $result = $this->service->getTradeData('NOPE', 'stock', 'bonds', 'TQCB');
+
+        $this->assertFalse($result->success);
+        $this->assertStringContainsString('board TQCB (stock/bonds)', (string)$result->error);
+    }
+
+    public function testGetAggregatesOmitsDateForToday(): void
+    {
+        // aggregates с date=сегодня отвечает пустым блоком (проверено 2026-12-03).
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with('securities/%s/aggregates', ['SBER'], ['iss.only' => 'aggregates'])
+            ->willReturn(json_encode([1 => ['aggregates' => []]]));
+
+        $result = $this->service->getAggregates('SBER', IssDate::today());
+
+        $this->assertTrue($result->success);
+    }
+
+    public function testSearchRankedPutsExactTickerFirstAndAppliesFilters(): void
+    {
+        // Живой ответ ISS на q=GAZP (2026-12-03): до 100 строк без сортировки по релевантности.
+        $rows = static fn (): string => json_encode([1 => ['securities' => [
+            [
+                'secid' => 'FIXGAZP',
+                'shortname' => 'Фиксинг МосБиржи GAZP',
+                'name' => 'Фиксинг МосБиржи обыкновенных акций ПАО Газпром',
+                'isin' => null,
+                'type' => 'stock_index_pf',
+                'group' => 'stock_index',
+                'is_traded' => 1,
+                'primary_boardid' => 'INPF',
+                'emitent_title' => null,
+            ],
+            [
+                'secid' => 'GAZPP',
+                'shortname' => 'Газпром-п',
+                'name' => 'Газпром ПАО ао прив.',
+                'isin' => 'RU0007661625',
+                'type' => 'preferred_share',
+                'group' => 'stock_shares',
+                'is_traded' => 0,
+                'primary_boardid' => 'TQBR',
+                'emitent_title' => 'ПАО Газпром',
+            ],
+            [
+                'secid' => 'GAZP',
+                'shortname' => 'Газпром',
+                'name' => 'Газпром ПАО ао',
+                'isin' => 'RU0007661625',
+                'type' => 'common_share',
+                'group' => 'stock_shares',
+                'is_traded' => 1,
+                'primary_boardid' => 'TQBR',
+                'emitent_title' => 'ПАО Газпром',
+            ],
+            [
+                'secid' => 'SBER',
+                'shortname' => 'Сбербанк',
+                'name' => 'Сбербанк России ПАО ао',
+                'isin' => 'RU0009029540',
+                'type' => 'common_share',
+                'group' => 'stock_shares',
+                'is_traded' => 1,
+                'primary_boardid' => 'TQBR',
+                'emitent_title' => 'ПАО Сбербанк',
+            ],
+        ]]], JSON_THROW_ON_ERROR);
+
+        $this->moexComponent
+            ->expects($this->exactly(5))
+            ->method('getContent')
+            ->with('securities', [], self::callback(static fn (array $q): bool => $q['iss.only'] === 'securities'))
+            ->willReturnCallback($rows);
+
+        $ranked = $this->service->searchRanked('GAZP');
+        $this->assertTrue($ranked->success);
+        $this->assertSame(4, $ranked->fetched);
+        $this->assertSame(3, $ranked->matched, 'SBER отброшена: ни SECID, ни имя не содержат запрос');
+        $this->assertSame(
+            ['GAZP', 'GAZPP', 'FIXGAZP'],
+            array_map(static fn ($s) => $s->secid, $ranked->securities),
+            'ранг 1, ранг 2, ранг 3'
+        );
+        $this->assertSame(1, $ranked->securities[0]->rank);
+        $this->assertSame('secid', $ranked->securities[0]->match);
+        $this->assertSame('ПАО Газпром', $ranked->securities[0]->emitentTitle);
+        $this->assertSame('TQBR', $ranked->securities[0]->primaryBoardId);
+        $this->assertSame(1, $ranked->securities[0]->isTraded);
+        $this->assertSame('secid-prefix', $ranked->securities[1]->match);
+        $this->assertSame('name', $ranked->securities[2]->match, 'FIXGAZP найден по короткому имени');
+
+        // Имя: все три строки ранга 3; раньше торгуемые, внутри — акция раньше индекса.
+        $byName = $this->service->searchRanked('Газпром');
+        $this->assertSame(['GAZP', 'FIXGAZP', 'GAZPP'], array_map(static fn ($s) => $s->secid, $byName->securities));
+        $this->assertSame(3, $byName->securities[0]->rank);
+
+        $traded = $this->service->searchRanked('GAZP', null, true);
+        $this->assertSame(
+            ['GAZP', 'FIXGAZP'],
+            array_map(static fn ($s) => $s->secid, $traded->securities),
+            'неторгуемая GAZPP отсеяна'
+        );
+
+        $preferred = $this->service->searchRanked('GAZP', 'preferred_share');
+        $this->assertSame(['GAZPP'], array_map(static fn ($s) => $s->secid, $preferred->securities));
+
+        $bonds = $this->service->searchRanked('GAZP', 'corporate_bond');
+        $this->assertSame([], $bonds->securities);
+    }
+
+    public function testSearchKeepsIssOrderAndReportsFetched(): void
+    {
+        $json = json_encode([1 => ['securities' => [
+            [
+                'secid' => 'FIXGAZP',
+                'shortname' => 'FIX',
+                'name' => 'Фиксинг GAZP',
+                'isin' => null,
+                'type' => 'stock_index_pf',
+                'group' => 'stock_index',
+                'is_traded' => 1,
+            ],
+            [
+                'secid' => 'GAZP',
+                'shortname' => 'Газпром',
+                'name' => 'Газпром',
+                'isin' => 'RU0007661625',
+                'type' => 'common_share',
+                'group' => 'stock_shares',
+                'is_traded' => 1,
+            ],
+        ]]]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($json);
+
+        $result = $this->service->search('GAZP');
+
+        $this->assertSame(['FIXGAZP', 'GAZP'], array_map(static fn ($s) => $s->secid, $result->securities));
+        $this->assertNull($result->securities[0]->rank);
+        $this->assertSame(2, $result->matched);
+    }
+
+    public function testGetIndicesWithoutOnlyActualMarksActiveByTill(): void
+    {
+        // Живой ответ ISS на securities/LSRG/indices без only_actual (2026-12-06).
+        $json = json_encode([1 => ['indices' => [
+            [
+                'SECID' => 'EPSI',
+                'SHORTNAME' => 'Субиндекс акций',
+                'FROM' => '2020-03-20',
+                'TILL' => '2021-12-16',
+                'CURRENTVALUE' => 1268.42,
+                'LASTCHANGEPRC' => -1.6,
+                'LASTCHANGE' => -20.56,
+            ],
+            [
+                'SECID' => 'MOEXBMI',
+                'SHORTNAME' => 'Индекс широкого рынка',
+                'FROM' => '2011-12-30',
+                'TILL' => '2026-12-04',
+                'CURRENTVALUE' => 1634.22,
+                'LASTCHANGEPRC' => 0.15,
+                'LASTCHANGE' => 2.51,
+            ],
+            [
+                'SECID' => 'IMOEX',
+                'SHORTNAME' => 'Индекс МосБиржи',
+                'FROM' => '2012-12-18',
+                'TILL' => '2021-12-16',
+                'CURRENTVALUE' => 2275.51,
+                'LASTCHANGEPRC' => 0.16,
+                'LASTCHANGE' => 3.65,
+            ],
+        ]]]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with('securities/%s/indices', ['LSRG'], [])
+            ->willReturn($json);
+
+        $result = $this->service->getIndices('LSRG', false);
+
+        $this->assertTrue($result->success);
+        $this->assertSame('2026-12-04', $result->asOf);
+        $this->assertSame(
+            ['MOEXBMI', 'EPSI', 'IMOEX'],
+            array_map(static fn ($i) => $i->secid, $result->indices),
+            'действующие первыми'
+        );
+        $this->assertTrue($result->indices[0]->isActive);
+        $this->assertFalse($result->indices[2]->isActive, 'LSRG исключён из IMOEX: TILL в прошлом');
     }
 
     public function testGetAggregatesReturnsAggregateDto(): void

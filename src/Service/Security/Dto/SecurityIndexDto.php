@@ -14,6 +14,7 @@ final readonly class SecurityIndexDto
         public ?float $currentValue,
         public ?float $lastChangePrc,
         public ?float $lastChange,
+        public ?bool $isActive = null,
     ) {
     }
 }

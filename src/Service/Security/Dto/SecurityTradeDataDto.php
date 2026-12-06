@@ -20,6 +20,11 @@ final readonly class SecurityTradeDataDto
         public ?float $last = null,
         public ?int $valToday = null,
         public ?string $time = null,
+        public ?float $valueToday = null,
+        public ?float $volumeToday = null,
+        public ?float $numTrades = null,
+        public ?string $systime = null,
+        public ?int $decimals = null,
     ) {
     }
 }

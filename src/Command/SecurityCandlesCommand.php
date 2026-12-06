@@ -37,6 +37,17 @@ final class SecurityCandlesCommand extends Command
             ->addOption('to', 't', InputOption::VALUE_OPTIONAL, 'End date (Y-m-d)')
             ->addOption('interval', 'i', InputOption::VALUE_OPTIONAL, 'Candle interval (minutes)', '60')
             ->addOption('limit', 'l', InputOption::VALUE_OPTIONAL, 'Max candles to show', '100')
+            ->addOption('engine', null, InputOption::VALUE_OPTIONAL, 'Engine (stock, currency)', 'stock')
+            ->addOption('market', null, InputOption::VALUE_OPTIONAL, 'Market (shares, bonds)', 'shares')
+            ->addOption('board', null, InputOption::VALUE_OPTIONAL, 'Board (TQBR, TQCB)', 'TQBR')
+            ->addOption(
+                'max-pages',
+                null,
+                InputOption::VALUE_OPTIONAL,
+                'Pages of 500 candles to fetch (ISS limit per request)',
+                '1'
+            )
+            ->addOption('main-only', null, InputOption::VALUE_NONE, 'Drop weekend and holiday evening sessions')
             ->addOption('format', 'F', InputOption::VALUE_OPTIONAL, 'Output format: table, json, csv, md', 'table');
     }
 
@@ -50,7 +61,27 @@ final class SecurityCandlesCommand extends Command
         $limit = (int)$input->getOption('limit');
         $format = $this->getFormat($input);
 
-        $result = $this->candleService->getCandles($ticker, $from, $to, $interval);
+        /** @var string $engine */
+        $engine = $input->getOption('engine');
+        /** @var string $market */
+        $market = $input->getOption('market');
+        /** @var string $board */
+        $board = $input->getOption('board');
+        $maxPages = max(1, (int)$input->getOption('max-pages'));
+        $mainOnly = (bool)$input->getOption('main-only');
+
+        // Без from ISS отдаёт самые старые свечи, не свежие; страницы нужны от 2.
+        $result = $this->candleService->getCandles(
+            $ticker,
+            $from,
+            $to,
+            $interval,
+            $engine,
+            $market,
+            $board,
+            $from !== null ? $maxPages : 1,
+            $mainOnly
+        );
 
         if (!$result->success) {
             $output->writeln(sprintf('<error>Error: %s</error>', $result->error ?? 'unknown error'));
@@ -110,6 +141,12 @@ final class SecurityCandlesCommand extends Command
 
         $output->writeln('');
         $output->writeln(sprintf('<info>Total candles: %d</info>', count($candles)));
+        if ($result->truncated) {
+            $output->writeln(sprintf(
+                '<comment>History truncated after %d page(s): raise --max-pages to fetch more.</comment>',
+                $result->pages
+            ));
+        }
 
         return Command::SUCCESS;
     }

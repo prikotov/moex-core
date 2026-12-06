@@ -27,6 +27,18 @@ class MoexIssComponent implements MoexIssComponentInterface
     }
 
     /**
+     * URL запроса к ISS без обращения к сети: путь с подставленными %s, суффикс .json,
+     * параметры iss.json=extended и iss.meta=off. Для ссылки на источник в результатах.
+     *
+     * @param array<int, string> $urlData
+     * @param array<string, scalar|null> $query
+     */
+    public function buildUrl(string $url, array $urlData, array $query): string
+    {
+        return IssUrl::build($this->baseUrl, $url, $urlData, $query);
+    }
+
+    /**
      * @param array<string> $urlData
      * @param array<string, string|int> $query
      */
@@ -34,8 +46,8 @@ class MoexIssComponent implements MoexIssComponentInterface
     {
         $url = sprintf($url, ...$urlData);
         $fullUrl = $this->baseUrl . '/' . $url;
-        $query['iss.json'] = 'extended';
-        $query['iss.meta'] = 'off';
+        $query['iss.json'] = IssUrl::JSON;
+        $query['iss.meta'] = IssUrl::META;
 
         try {
             $response = $this->httpClient->request('GET', $fullUrl . '.json', [

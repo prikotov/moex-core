@@ -30,8 +30,8 @@ GET /engines/stock/markets/shares/securities/{SECID}/candles.json
 **Оценка:** 2h
 
 **Задачи:**
-- [ ] Добавить поле `sector` в `SecuritySpecificationDto`
-- [ ] Парсить `SECTNAME` из API
+- [x] Добавить поле `sector` в `SecuritySpecificationDto` (2026-12-06, ветка feat/skill-parity)
+- [x] Парсить `SECTNAME` из API (у акций поля нет — `null`; есть в `description` целиком)
 
 ---
 

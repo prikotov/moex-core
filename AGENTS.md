@@ -31,13 +31,19 @@ CLI утилита для работы с MOEX ISS API (Московская Б�
 ## Команды
 
 ```bash
+./bin/moex security:search "Сбербанк" --type common_share --traded-only
 ./bin/moex security:specification SBER
 ./bin/moex security:trade-data SBER
+./bin/moex security:trade-data RU000A10BK17 --market bonds --board TQCB
 ./bin/moex security:aggregates SBER
-./bin/moex security:search SBER
-./bin/moex security:indices SBER
-./bin/moex security:candles SBER
+./bin/moex security:indices SBER            # --all — с исключёнными
+./bin/moex security:candles SBER --from=2026-01-01 --interval=24 --max-pages=8 --main-only
+./bin/moex schedule
+./bin/moex schedule:days --from=2026-12-01 --till=2026-12-31
 ```
+
+Особенности ISS (ловушки ответов, проверенные живьём) — раздел «Особенности ISS» в README.md;
+новое наблюдение — сначала проверить живьём, затем в код, тест и README.
 
 ## Форматы вывода
 

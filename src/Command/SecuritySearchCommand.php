@@ -34,6 +34,8 @@ final class SecuritySearchCommand extends Command
         $this
             ->addArgument('query', InputArgument::REQUIRED, 'Search query (name or ticker)')
             ->addOption('limit', 'l', InputOption::VALUE_OPTIONAL, 'Limit results', 20)
+            ->addOption('type', null, InputOption::VALUE_OPTIONAL, 'Security type (common_share, bond, ...)')
+            ->addOption('traded-only', null, InputOption::VALUE_NONE, 'Only traded securities')
             ->addOption('format', 'f', InputOption::VALUE_OPTIONAL, 'Output format: table, json, csv, md', 'table');
     }
 
@@ -42,11 +44,14 @@ final class SecuritySearchCommand extends Command
     {
         /** @var string $query */
         $query = $input->getArgument('query');
-        /** @var int $limit */
         $limit = (int)$input->getOption('limit');
+        /** @var string|null $type */
+        $type = $input->getOption('type');
+        $tradedOnly = (bool)$input->getOption('traded-only');
         $format = $this->getFormat($input);
 
-        $result = $this->securityService->search($query);
+        // Результат ранжирован: точный SECID, префикс SECID, вхождение в имя.
+        $result = $this->securityService->searchRanked($query, $type, $tradedOnly);
 
         if (!$result->success) {
             $output->writeln(sprintf('<error>%s</error>', $result->error ?? 'Unknown error'));
@@ -66,12 +71,13 @@ final class SecuritySearchCommand extends Command
                 $sec->shortName,
                 $sec->typeName,
                 $sec->group,
+                $sec->isTraded === 1 ? 'yes' : 'no',
             ], $securities);
 
             return $this->outputFormat(
                 $output,
                 $format,
-                ['Ticker', 'Name', 'Type', 'Group'],
+                ['Ticker', 'Name', 'Type', 'Group', 'Traded'],
                 $rows,
                 sprintf('Search results for "%s"', $query)
             );

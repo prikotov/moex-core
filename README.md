@@ -1,6 +1,7 @@
-# MOEX CLI
+# MOEX Core
 
-CLI утилита для работы с MOEX ISS API (Московская Биржа).
+Клиент MOEX ISS API (Московская Биржа): библиотека сервисов для PHP-приложений и CLI утилита `moex`.
+Один клиент на оба способа — CLI вызывает те же сервисы.
 
 ## Установка
 
@@ -8,38 +9,100 @@ CLI утилита для работы с MOEX ISS API (Московская Б�
 composer require prikotov/moex-core:@dev
 ```
 
-## Использование
+PHP 8.4+. Базовый URL задаётся переменной `MOEX_BASE_URL` (по умолчанию `https://iss.moex.com/iss`).
+
+## CLI
 
 ```bash
+./vendor/bin/moex security:search "Сбербанк" --type common_share --traded-only
 ./vendor/bin/moex security:specification SBER
 ./vendor/bin/moex security:trade-data SBER
+./vendor/bin/moex security:trade-data RU000A10BK17 --market bonds --board TQCB
 ./vendor/bin/moex security:aggregates SBER
 ./vendor/bin/moex security:indices SBER
-./vendor/bin/moex security:candles SBER
+./vendor/bin/moex security:candles SBER --from=2026-01-01 --interval=24 --max-pages=8 --main-only
+./vendor/bin/moex schedule:days --from=2026-12-01 --till=2026-12-31
 ```
-
-## Команды
 
 | Команда | Описание |
 |---------|----------|
+| `security:search <запрос> [--type] [--traded-only] [--limit]` | Поиск инструмента; результат ранжирован: точный SECID, префикс SECID, вхождение в имя |
 | `security:specification <тикер>` | Спецификация инструмента (ISIN, List Level, Type) |
-| `security:trade-data <тикер>` | Текущие рыночные данные (Last, Open/High/Low, Volume) |
+| `security:trade-data <тикер> [--engine] [--market] [--board]` | Текущие рыночные данные (Last, Open/High/Low, Volume) |
 | `security:aggregates <тикер> [--date=YYYY-MM-DD]` | Агрегированные итоги торгов |
-| `security:indices <тикер>` | Индексы МосБиржи, в которые входит бумага |
+| `security:indices <тикер> [--all]` | Индексы МосБиржи, в которые входит бумага; `--all` — с исключёнными |
 | `security:candles <тикер> [options]` | Исторические свечи (OHLCV) |
+| `schedule [options]` | Время торговых сессий режима |
+| `schedule:days [--engine] [--from] [--till]` | Торговый календарь режима на диапазон дат |
+
+Все команды поддерживают `--format`: `md` (по умолчанию), `json`, `csv`, `text`.
 
 ### Свечи
 
 ```bash
-moex security:candles SBER --from=2024-01-01 --to=2024-01-31 --interval=60 --limit=100
+moex security:candles SBER --from=2026-01-01 --to=2026-06-30 --interval=24 --max-pages=8 --main-only
 ```
 
 | Опция | Описание | По умолчанию |
 |-------|----------|--------------|
-| --from, -f | Начало периода | нет |
+| --from, -f | Начало периода. Без него ISS отдаёт самые старые свечи | нет |
 | --to, -t | Конец периода | нет |
-| --interval, -i | Интервал (1, 10, 60, 24, 7, 31 мин) | 60 |
-| --limit, -l | Макс. свечей | 100 |
+| --interval, -i | Интервал: 1, 10, 60 минут, 24 (день), 7, 31 (месяц), 4 | 60 |
+| --limit, -l | Макс. свечей в выводе (последние) | 100 |
+| --engine, --market, --board | Режим, рынок и площадка | stock, shares, TQBR |
+| --max-pages | Страниц истории по 500 свечей | 1 |
+| --main-only | Убрать строки выходных и праздничных вечерних сессий | выкл |
+
+## Библиотека
+
+Сервисы возвращают объекты-результаты (`success`, `error`, данные) и не бросают исключений:
+ошибка сети превращается в `success: false` с текстом. Каждый результат несёт `request` — путь
+и параметры запроса к ISS — для ссылки на источник.
+
+```php
+use Moex\Core\Component\Moex\MoexIssComponent;
+use Moex\Core\Component\Moex\IssUrl;
+use Moex\Core\Service\Candle\CandleService;
+use Moex\Core\Service\Security\SecurityService;
+use Psr\Log\NullLogger;
+
+$component = new MoexIssComponent(new NullLogger(), IssUrl::DEFAULT_BASE_URL);
+
+$security = new SecurityService($component);
+$result = $security->getSpecification('SBER');          // success, error, request
+$spec = $result->specifications[0];
+$primary = $spec->primaryBoard?->boardId;               // TQBR
+$url = IssUrl::build(IssUrl::DEFAULT_BASE_URL, $result->request['path'] ?? '', [], $result->request['query'] ?? []);
+
+$found = $security->searchRanked('LSRG', 'common_share', tradedOnly: true)->securities;
+$indices = $security->getIndices('LSRG', onlyActual: false);   // isActive, asOf
+
+$candles = new CandleService($component);
+$history = $candles->getCandles('SBER', '2026-01-01', '2026-06-30', '24', maxPages: 8, mainSessionOnly: true);
+$history->pages;        // сколько запросов к ISS
+$history->truncated;    // история оборвана по maxPages
+```
+
+| Сервис | Методы |
+|--------|---------|
+| `SecurityService` | `search`, `searchRanked`, `getSpecification`, `getTradeData`, `getAggregates`, `getIndices` |
+| `CandleService` | `getCandles` |
+| `ScheduleService` | `getTradingSchedule`, `getWorkingDays` |
+| `IndexAnalyticsService` | `getIndexAnalyticsList`, `getIndexAnalyticsComposition` |
+| `EngineDescriptionService` | `getEngineDescription` |
+
+## Особенности ISS
+
+Проверено живьём 2026-12-03 и 2026-12-06; учтено в коде:
+
+- Ответ `[{meta}, {блок: [строки]}]` при `iss.json=extended`; без суффикса `.json` ISS отдаёт XML.
+- Поиск отдаёт до 100 строк без сортировки по релевантности; параметр `group` игнорируется. Ранжирование и фильтры — на клиенте (`SearchRanker`).
+- Неизвестный SECID → HTTP 200 и пустые блоки, не 404.
+- Свечи: не более 500 за запрос, без `from` — самые старые. История добирается постранично.
+- Дневная свеча — календарный день: в строке обычного дня `close` — последняя сделка вечерней сессии; выходные и праздники дают отдельные строки (`CandleSessionFilter`).
+- `aggregates` с `date=сегодня` отвечает пустым блоком — дата не отправляется.
+- `indices`: параметр `only_actual=1` оставляет действующие индексы; у исключённых `TILL` в прошлом, но поле не пустое.
+- Календарь: `timetable` ставит выходные как рабочие дни (дополнительная сессия), диапазон режется на клиенте, `iss.only=sessions` не работает.
 
 ## Разработка
 

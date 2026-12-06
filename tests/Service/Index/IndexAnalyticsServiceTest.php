@@ -248,7 +248,9 @@ final class IndexAnalyticsServiceTest extends TestCase
             ->willReturn($json);
 
         $this->expectException(InfrastructureException::class);
-        $this->expectExceptionMessage('Block "analytics" not found in MOEX ISS index analytics response (index: IMOEX)');
+        $this->expectExceptionMessage(
+            'Block "analytics" not found in MOEX ISS index analytics response (index: IMOEX)'
+        );
 
         $this->service->getIndexAnalyticsComposition('IMOEX');
     }
@@ -270,7 +272,9 @@ final class IndexAnalyticsServiceTest extends TestCase
             ->willReturn($json);
 
         $this->expectException(InfrastructureException::class);
-        $this->expectExceptionMessage('Block "analytics" is not a list of rows in MOEX ISS index analytics response (index: IMOEX)');
+        $this->expectExceptionMessage(
+            'Block "analytics" is not a list of rows in MOEX ISS index analytics response (index: IMOEX)'
+        );
 
         $this->service->getIndexAnalyticsComposition('IMOEX');
     }

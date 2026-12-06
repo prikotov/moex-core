@@ -15,6 +15,7 @@ final readonly class SecurityAggregateDto
         public int $volume,
         public int $numTrades,
         public string $updatedAt,
+        public ?string $engine = null,
     ) {
     }
 }

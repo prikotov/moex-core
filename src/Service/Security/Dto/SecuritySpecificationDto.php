@@ -6,6 +6,10 @@ namespace Moex\Core\Service\Security\Dto;
 
 final readonly class SecuritySpecificationDto
 {
+    /**
+     * @param array<string, mixed> $description все поля блока description: name => value
+     * @param array<SecurityBoardDto> $boards площадки бумаги, основная первая
+     */
     public function __construct(
         public string $secid,
         public string $name,
@@ -19,6 +23,13 @@ final readonly class SecuritySpecificationDto
         public ?string $faceValue = null,
         public ?string $faceUnit = null,
         public ?int $issueSize = null,
+        public ?string $type = null,
+        public ?string $sector = null,
+        public ?string $issuer = null,
+        public ?string $emitentId = null,
+        public array $description = [],
+        public array $boards = [],
+        public ?SecurityBoardDto $primaryBoard = null,
     ) {
     }
 }
