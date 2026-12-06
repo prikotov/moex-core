@@ -33,6 +33,7 @@ final class SecurityIndicesCommand extends Command
     {
         $this
             ->addArgument('security', InputArgument::REQUIRED, 'Security ticker')
+            ->addOption('all', null, InputOption::VALUE_NONE, 'Include excluded indices (till in the past)')
             ->addOption('format', 'f', InputOption::VALUE_OPTIONAL, 'Output format: table, json, csv, md', 'table');
     }
 
@@ -41,8 +42,11 @@ final class SecurityIndicesCommand extends Command
     {
         /** @var string $security */
         $security = $input->getArgument('security');
+        $all = (bool)$input->getOption('all');
         $format = $this->getFormat($input);
-        $result = $this->securityService->getIndices($security);
+
+        // По умолчанию ISS оставляет только действующие индексы (only_actual=1).
+        $result = $this->securityService->getIndices($security, onlyActual: !$all);
 
         if (!$result->success) {
             $output->writeln(sprintf('<error>%s</error>', $result->error ?? 'Unknown error'));
@@ -60,20 +64,34 @@ final class SecurityIndicesCommand extends Command
                 $idx->lastChange !== null ? number_format($idx->lastChange, 2) : '',
             ], $result->indices);
 
+            if ($all) {
+                $rows = array_map(fn($row, $idx) => [...$row, $idx->isActive ? 'yes' : 'no'], $rows, $result->indices);
+            }
+
             return $this->outputFormat(
                 $output,
                 $format,
-                ['Ticker', 'Name', 'From', 'Till', 'Value', 'Change%', 'Change'],
+                $all
+                    ? ['Ticker', 'Name', 'From', 'Till', 'Value', 'Change%', 'Change', 'Active']
+                    : ['Ticker', 'Name', 'From', 'Till', 'Value', 'Change%', 'Change'],
                 $rows,
                 sprintf('Indices for %s', $security)
             );
         }
 
         $output->writeln(sprintf('<info>Indices for %s</info>', $security));
+        if ($result->asOf !== null) {
+            $output->writeln(sprintf('Calculated as of %s', $result->asOf));
+        }
         $output->writeln('');
 
         foreach ($result->indices as $idx) {
-            $output->writeln(sprintf('<comment>%s (%s)</comment>', $idx->shortName, $idx->secid));
+            $output->writeln(sprintf(
+                '<comment>%s (%s)</comment>%s',
+                $idx->shortName,
+                $idx->secid,
+                $idx->isActive === false ? ' <fg=red>[excluded]</>' : ''
+            ));
             $output->writeln(sprintf('  From: %s', $idx->from));
             if ($idx->till !== null) {
                 $output->writeln(sprintf('  Till: %s', $idx->till));

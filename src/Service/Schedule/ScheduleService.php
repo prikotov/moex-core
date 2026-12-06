@@ -8,6 +8,8 @@ use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Exception\InfrastructureExceptionInterface;
 use Moex\Core\Service\Schedule\Dto\ScheduleResult;
 use Moex\Core\Service\Schedule\Dto\TradingSessionDto;
+use Moex\Core\Service\Schedule\Dto\WorkingDaysResult;
+use Moex\Core\Service\IssDate;
 use Override;
 
 final class ScheduleService implements ScheduleServiceInterface
@@ -80,6 +82,78 @@ final class ScheduleService implements ScheduleServiceInterface
         return new ScheduleResult(
             success: true,
             sessions: $sessions,
+        );
+    }
+
+    #[Override]
+    public function getWorkingDays(
+        string $engine = 'stock',
+        ?string $from = null,
+        ?string $till = null
+    ): WorkingDaysResult {
+        $from = IssDate::validate($from) ?? IssDate::today();
+        $till = IssDate::validate($till) ?? IssDate::shift($from, '+7 days');
+        $request = ['path' => sprintf('engines/%s', $engine), 'query' => ['iss.only' => 'dailytable,timetable']];
+        if ($from > $till) {
+            return new WorkingDaysResult(
+                success: false,
+                error: sprintf('Invalid range: from (%s) is later than till (%s).', $from, $till),
+                engine: $engine,
+                from: $from,
+                till: $till,
+                request: $request,
+            );
+        }
+        if (IssDate::diffDays($from, $till) > ScheduleResolver::MAX_RANGE_DAYS) {
+            return new WorkingDaysResult(
+                success: false,
+                error: sprintf('Range too long: max %d days.', ScheduleResolver::MAX_RANGE_DAYS),
+                engine: $engine,
+                from: $from,
+                till: $till,
+                request: $request,
+            );
+        }
+        try {
+            $content = $this->moexComponent->getContent('engines/%s', [$engine], $request['query']);
+        } catch (InfrastructureExceptionInterface $e) {
+            return new WorkingDaysResult(
+                success: false,
+                error: $e->getMessage(),
+                engine: $engine,
+                from: $from,
+                till: $till,
+                request: $request,
+            );
+        }
+        $data = json_decode($content ?? '', true);
+        $timetableBlock = $data[1]['timetable'] ?? null;
+        $dailyBlock = $data[1]['dailytable'] ?? null;
+        /** @var array<int, array<string, mixed>> $timetableRows */
+        $timetableRows = is_array($timetableBlock) ? $timetableBlock : [];
+        /** @var array<int, array<string, mixed>> $dailyRows */
+        $dailyRows = is_array($dailyBlock) ? $dailyBlock : [];
+        if ($timetableRows === []) {
+            return new WorkingDaysResult(
+                success: false,
+                error: sprintf('ISS returned no timetable for engine "%s"', $engine),
+                engine: $engine,
+                from: $from,
+                till: $till,
+                request: $request,
+            );
+        }
+        $days = ScheduleResolver::resolve($dailyRows, $timetableRows, $from, $till);
+
+        return new WorkingDaysResult(
+            success: true,
+            engine: $engine,
+            from: $from,
+            till: $till,
+            days: $days,
+            timetable: ScheduleResolver::timetable($timetableRows),
+            nextWorkDay: ScheduleResolver::nextWorkDay($days, IssDate::today()),
+            request: $request,
         );
     }
 }

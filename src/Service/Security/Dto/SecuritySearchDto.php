@@ -13,6 +13,11 @@ final readonly class SecuritySearchDto
         public string $isin,
         public string $typeName,
         public string $group,
+        public ?int $isTraded = null,
+        public ?string $primaryBoardId = null,
+        public ?string $emitentTitle = null,
+        public ?int $rank = null,
+        public ?string $match = null,
     ) {
     }
 }

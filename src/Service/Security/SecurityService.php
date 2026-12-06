@@ -7,14 +7,22 @@ namespace Moex\Core\Service\Security;
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Exception\InfrastructureExceptionInterface;
 use Moex\Core\Service\Security\Dto\SecurityAggregateDto;
+use Moex\Core\Service\Security\Dto\SecurityBoardDto;
 use Moex\Core\Service\Security\Dto\SecurityIndexDto;
 use Moex\Core\Service\Security\Dto\SecuritySearchDto;
 use Moex\Core\Service\Security\Dto\SecuritySpecificationDto;
-use Moex\Core\Service\Security\Dto\SecurityTradeDataDto;
+use Moex\Core\Service\IssDate;
 use Override;
+use Moex\Core\Service\Security\Dto\SecurityTradeDataDto;
 
 final class SecurityService implements SecurityServiceInterface
 {
+    private const TRADE_DATA_PATH = 'engines/%s/markets/%s/boards/%s/securities/%s';
+    private const TRADE_DATA_COLUMNS = [
+        'securities' => 'BOARDID,BOARDNAME,SECID,SHORTNAME,SECNAME,PREVPRICE,PREVDATE,PREVLEGALCLOSEPRICE,DECIMALS',
+        'marketdata' => 'SECID,BOARDID,OPEN,LOW,HIGH,LAST,VALTODAY,VOLTODAY,NUMTRADES,TIME,SYSTIME',
+    ];
+
     public function __construct(
         private readonly MoexIssComponentInterface $moexComponent,
     ) {
@@ -23,65 +31,52 @@ final class SecurityService implements SecurityServiceInterface
     #[Override]
     public function search(string $query): SecuritySearchResult
     {
-        try {
-            $content = $this->moexComponent->getContent(
-                'securities',
-                [],
-                [
-                    'q' => $query,
-                    'iss.only' => 'securities',
-                ]
-            );
-        } catch (InfrastructureExceptionInterface $e) {
-            return new SecuritySearchResult(
-                success: false,
-                error: $e->getMessage(),
-            );
-        }
+        return $this->fetchSearch($query, ranked: false);
+    }
 
-        $data = json_decode($content ?? '', true);
-        $securities = [];
-
-        foreach ($data[1]['securities'] ?? [] as $item) {
-            $securities[] = new SecuritySearchDto(
-                secid: $item['secid'] ?? '',
-                name: $item['name'] ?? '',
-                shortName: $item['shortname'] ?? '',
-                isin: $item['isin'] ?? '',
-                typeName: $item['type'] ?? '',
-                group: $item['group'] ?? '',
-            );
+    #[Override]
+    public function searchRanked(string $query, ?string $type = null, bool $tradedOnly = false): SecuritySearchResult
+    {
+        $result = $this->fetchSearch($query, ranked: true);
+        if (!$result->success) {
+            return $result;
         }
+        $wantType = $type !== null && $type !== '';
+        $securities = array_values(array_filter(
+            $result->securities,
+            static fn(SecuritySearchDto $s): bool => (!$wantType || $s->typeName === $type)
+                && (!$tradedOnly || $s->isTraded === 1)
+        ));
 
         return new SecuritySearchResult(
             success: true,
             securities: $securities,
+            request: $result->request,
+            fetched: $result->fetched,
+            matched: $result->matched
         );
     }
 
     #[Override]
     public function getSpecification(string $security): SecuritySpecificationsResult
     {
+        $path = sprintf('securities/%s', $security);
+        $request = ['path' => $path, 'query' => ['iss.only' => 'description,boards']];
         try {
-            $content = $this->moexComponent->getContent(
-                'securities/%s',
-                [$security],
-                ['iss.only' => 'description']
-            );
+            $content = $this->moexComponent->getContent('securities/%s', [$security], $request['query']);
         } catch (InfrastructureExceptionInterface $e) {
             return new SecuritySpecificationsResult(
                 success: false,
                 error: $e->getMessage(),
+                request: $request,
             );
         }
-
         $data = json_decode($content ?? '', true);
-        $specifications = [];
-
-        $description = $data[1]['description'] ?? [];
+        $description = is_array($data[1]['description'] ?? null) ? $data[1]['description'] : [];
         $fields = $this->parseDescription($description);
+        $boards = self::parseBoards(is_array($data[1]['boards'] ?? null) ? $data[1]['boards'] : []);
 
-        $specifications[] = new SecuritySpecificationDto(
+        $specification = new SecuritySpecificationDto(
             secid: $fields['SECID'] ?? '',
             name: $fields['NAME'] ?? '',
             shortName: $fields['SHORTNAME'] ?? '',
@@ -94,40 +89,51 @@ final class SecurityService implements SecurityServiceInterface
             faceValue: $fields['FACEVALUE'] ?? null,
             faceUnit: $fields['FACEUNIT'] ?? null,
             issueSize: isset($fields['ISSUESIZE']) ? (int)$fields['ISSUESIZE'] : null,
+            type: isset($fields['TYPE']) ? (string)$fields['TYPE'] : null,
+            sector: isset($fields['SECTNAME']) ? (string)$fields['SECTNAME'] : null,
+            issuer: isset($fields['ISSUENAME']) ? (string)$fields['ISSUENAME'] : null,
+            emitentId: isset($fields['EMITTER_ID']) ? (string)$fields['EMITTER_ID'] : null,
+            description: $fields,
+            boards: $boards,
+            primaryBoard: self::primaryBoard($boards),
         );
 
         return new SecuritySpecificationsResult(
             success: true,
-            specifications: $specifications,
+            specifications: [$specification],
+            request: $request,
         );
     }
 
     #[Override]
-    public function getTradeData(string $security): SecurityTradeDataResult
-    {
+    public function getTradeData(
+        string $security,
+        string $engine = 'stock',
+        string $market = 'shares',
+        string $board = 'TQBR'
+    ): SecurityTradeDataResult {
+        $urlData = [$engine, $market, $board, $security];
+        $request = [
+            'path' => sprintf(self::TRADE_DATA_PATH, ...$urlData),
+            'query' => [
+                'iss.only' => 'securities,marketdata',
+                'securities.columns' => self::TRADE_DATA_COLUMNS['securities'],
+                'marketdata.columns' => self::TRADE_DATA_COLUMNS['marketdata'],
+            ],
+        ];
         try {
-            $content = $this->moexComponent->getContent(
-                'engines/stock/markets/shares/boards/TQBR/securities/%s',
-                [$security],
-                [
-                    'iss.only' => 'securities,marketdata',
-                    'securities.columns' => 'BOARDID,BOARDNAME,SECID,SHORTNAME,' .
-                        'SECNAME,PREVPRICE,PREVDATE,PREVLEGALCLOSEPRICE',
-                    'marketdata.columns' => 'SECID,BOARDID,OPEN,LOW,HIGH,LAST,VALTODAY,TIME,SYSTIME',
-                ]
-            );
+            $content = $this->moexComponent->getContent(self::TRADE_DATA_PATH, $urlData, $request['query']);
         } catch (InfrastructureExceptionInterface $e) {
             return new SecurityTradeDataResult(
                 success: false,
                 error: $e->getMessage(),
+                request: $request,
             );
         }
-
         $data = json_decode($content ?? '', true);
         $securities = [];
         $marketData = [];
-
-        foreach ($data[1]['securities'] ?? [] as $item) {
+        foreach (is_array($data[1]['securities'] ?? null) ? $data[1]['securities'] : [] as $item) {
             $securities[] = new SecurityTradeDataDto(
                 secid: $item['SECID'] ?? '',
                 shortName: $item['SHORTNAME'] ?? '',
@@ -136,10 +142,10 @@ final class SecurityService implements SecurityServiceInterface
                 boardName: $item['BOARDNAME'] ?? '',
                 prevPrice: (float)($item['PREVPRICE'] ?? 0),
                 prevDate: $item['PREVDATE'] ?? '',
+                decimals: isset($item['DECIMALS']) ? (int)$item['DECIMALS'] : null,
             );
         }
-
-        foreach ($data[1]['marketdata'] ?? [] as $item) {
+        foreach (is_array($data[1]['marketdata'] ?? null) ? $data[1]['marketdata'] : [] as $item) {
             $marketData[] = new SecurityTradeDataDto(
                 secid: $item['SECID'] ?? '',
                 shortName: '',
@@ -154,13 +160,23 @@ final class SecurityService implements SecurityServiceInterface
                 last: isset($item['LAST']) ? (float)$item['LAST'] : null,
                 valToday: isset($item['VALTODAY']) ? (int)$item['VALTODAY'] : null,
                 time: $item['TIME'] ?? null,
+                valueToday: isset($item['VALTODAY']) ? (float)$item['VALTODAY'] : null,
+                volumeToday: isset($item['VOLTODAY']) ? (float)$item['VOLTODAY'] : null,
+                numTrades: isset($item['NUMTRADES']) ? (float)$item['NUMTRADES'] : null,
+                systime: $item['SYSTIME'] ?? null,
             );
         }
-
         if (empty($securities) && empty($marketData)) {
             return new SecurityTradeDataResult(
                 success: false,
-                error: 'Security not found on TQBR board',
+                error: sprintf(
+                    'Security "%s" not found on board %s (%s/%s): ISS returned empty blocks',
+                    $security,
+                    $board,
+                    $engine,
+                    $market
+                ),
+                request: $request,
             );
         }
 
@@ -168,41 +184,40 @@ final class SecurityService implements SecurityServiceInterface
             success: true,
             securities: $securities,
             marketData: $marketData,
+            request: $request,
         );
     }
 
     #[Override]
     public function getAggregates(string $security, ?string $date = null): SecurityAggregatesResult
     {
-        $query = ['iss.only' => 'aggregates'];
+        $request = ['path' => sprintf('securities/%s/aggregates', $security), 'query' => ['iss.only' => 'aggregates']];
         if ($date !== null) {
             $normalizedDate = $this->normalizeDate($date);
             if ($normalizedDate === null) {
                 return new SecurityAggregatesResult(
                     success: false,
                     error: 'Invalid date format. Use YYYY-MM-DD.',
+                    request: $request,
                 );
             }
-            $query['date'] = $normalizedDate;
+            // ISS на date=сегодня отвечает пустым блоком, без date — текущим днём (проверено 2026-12-03).
+            if ($normalizedDate < IssDate::today()) {
+                $request['query']['date'] = $normalizedDate;
+            }
         }
-
         try {
-            $content = $this->moexComponent->getContent(
-                'securities/%s/aggregates',
-                [$security],
-                $query
-            );
+            $content = $this->moexComponent->getContent('securities/%s/aggregates', [$security], $request['query']);
         } catch (InfrastructureExceptionInterface $e) {
             return new SecurityAggregatesResult(
                 success: false,
                 error: $e->getMessage(),
+                request: $request,
             );
         }
-
         $data = json_decode($content ?? '', true);
         $aggregates = [];
-
-        foreach ($data[1]['aggregates'] ?? [] as $item) {
+        foreach (is_array($data[1]['aggregates'] ?? null) ? $data[1]['aggregates'] : [] as $item) {
             $aggregates[] = new SecurityAggregateDto(
                 marketName: $item['market_name'] ?? '',
                 marketTitle: $item['market_title'] ?? '',
@@ -212,68 +227,186 @@ final class SecurityService implements SecurityServiceInterface
                 volume: (int)($item['volume'] ?? 0),
                 numTrades: (int)($item['numtrades'] ?? 0),
                 updatedAt: $item['updated_at'] ?? '',
+                engine: isset($item['engine']) ? (string)$item['engine'] : null,
             );
         }
 
         return new SecurityAggregatesResult(
             success: true,
             aggregates: $aggregates,
+            request: $request,
         );
     }
 
     #[Override]
-    public function getIndices(string $security): SecurityIndicesResult
+    public function getIndices(string $security, bool $onlyActual = true): SecurityIndicesResult
     {
+        $query = $onlyActual ? ['only_actual' => 1] : [];
+        $request = ['path' => sprintf('securities/%s/indices', $security), 'query' => $query];
         try {
-            $content = $this->moexComponent->getContent(
-                'securities/%s/indices',
-                [$security],
-                ['only_actual' => 1]
-            );
+            $content = $this->moexComponent->getContent('securities/%s/indices', [$security], $query);
         } catch (InfrastructureExceptionInterface $e) {
             return new SecurityIndicesResult(
                 success: false,
                 error: $e->getMessage(),
+                request: $request,
             );
         }
-
         $data = json_decode($content ?? '', true);
+        $rows = is_array($data[1]['indices'] ?? null) ? $data[1]['indices'] : [];
+        $asOf = null;
+        foreach ($rows as $item) {
+            $till = (string)($item['TILL'] ?? '');
+            if ($till !== '' && ($asOf === null || $till > $asOf)) {
+                $asOf = $till;
+            }
+        }
         $indices = [];
-
-        foreach ($data[1]['indices'] ?? [] as $item) {
+        foreach ($rows as $item) {
+            $till = $item['TILL'] ?? null;
             $indices[] = new SecurityIndexDto(
                 secid: $item['SECID'] ?? '',
                 shortName: $item['SHORTNAME'] ?? '',
                 from: $item['FROM'] ?? '',
-                till: $item['TILL'] ?? null,
+                till: $till,
                 currentValue: isset($item['CURRENTVALUE']) ? (float)$item['CURRENTVALUE'] : null,
                 lastChangePrc: isset($item['LASTCHANGEPRC']) ? (float)$item['LASTCHANGEPRC'] : null,
                 lastChange: isset($item['LASTCHANGE']) ? (float)$item['LASTCHANGE'] : null,
+                isActive: $onlyActual ? true : ($asOf !== null && $till === $asOf),
+            );
+        }
+        if (!$onlyActual) {
+            usort(
+                $indices,
+                static fn(SecurityIndexDto $a, SecurityIndexDto $b): int
+                    => [$b->isActive, $a->secid] <=> [$a->isActive, $b->secid]
             );
         }
 
         return new SecurityIndicesResult(
             success: true,
             indices: $indices,
+            request: $request,
+            asOf: $asOf,
         );
+    }
+
+    private function fetchSearch(string $query, bool $ranked): SecuritySearchResult
+    {
+        $request = ['path' => 'securities', 'query' => ['q' => $query, 'iss.only' => 'securities']];
+        try {
+            $content = $this->moexComponent->getContent('securities', [], $request['query']);
+        } catch (InfrastructureExceptionInterface $e) {
+            return new SecuritySearchResult(
+                success: false,
+                error: $e->getMessage(),
+                request: $request,
+            );
+        }
+        $data = json_decode($content ?? '', true);
+        $rows = is_array($data[1]['securities'] ?? null) ? $data[1]['securities'] : [];
+        $rankedRows = $ranked ? SearchRanker::rank($rows, $query) : $rows;
+        $securities = [];
+        foreach ($rankedRows as $item) {
+            $securities[] = new SecuritySearchDto(
+                secid: $item['secid'] ?? '',
+                name: $item['name'] ?? '',
+                shortName: $item['shortname'] ?? '',
+                isin: $item['isin'] ?? '',
+                typeName: $item['type'] ?? '',
+                group: $item['group'] ?? '',
+                isTraded: isset($item['is_traded']) ? (int)$item['is_traded'] : null,
+                primaryBoardId: isset($item['primary_boardid']) ? (string)$item['primary_boardid'] : null,
+                emitentTitle: isset($item['emitent_title']) ? (string)$item['emitent_title'] : null,
+                rank: isset($item['rank']) ? (int)$item['rank'] : null,
+                match: isset($item['match']) ? (string)$item['match'] : null,
+            );
+        }
+
+        return new SecuritySearchResult(
+            success: true,
+            securities: $securities,
+            request: $request,
+            fetched: count($rows),
+            matched: count($rankedRows),
+        );
+    }
+
+    /**
+     * Площадки бумаги: основная (is_primary=1) первой, затем торгуемые.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<SecurityBoardDto>
+     */
+    private static function parseBoards(array $rows): array
+    {
+        $boards = [];
+        foreach ($rows as $row) {
+            $boards[] = new SecurityBoardDto(
+                boardId: (string)($row['boardid'] ?? ''),
+                title: (string)($row['title'] ?? ''),
+                engine: (string)($row['engine'] ?? ''),
+                market: (string)($row['market'] ?? ''),
+                isTraded: (int)($row['is_traded'] ?? 0),
+                isPrimary: (int)($row['is_primary'] ?? 0),
+                currencyId: isset($row['currencyid']) ? (string)$row['currencyid'] : null,
+                listedFrom: isset($row['listed_from']) ? (string)$row['listed_from'] : null,
+                listedTill: isset($row['listed_till']) ? (string)$row['listed_till'] : null,
+                historyFrom: isset($row['history_from']) ? (string)$row['history_from'] : null,
+                historyTill: isset($row['history_till']) ? (string)$row['history_till'] : null,
+                decimals: isset($row['decimals']) ? (int)$row['decimals'] : null,
+            );
+        }
+        usort(
+            $boards,
+            static fn(SecurityBoardDto $a, SecurityBoardDto $b): int
+                => [$b->isPrimary, $b->isTraded] <=> [$a->isPrimary, $a->isTraded]
+        );
+
+        return $boards;
+    }
+
+    /**
+     * Основная площадка: is_primary=1, иначе первая торгуемая, иначе первая.
+     *
+     * @param array<SecurityBoardDto> $boards
+     */
+    private static function primaryBoard(array $boards): ?SecurityBoardDto
+    {
+        foreach ($boards as $board) {
+            if ($board->isPrimary === 1) {
+                return $board;
+            }
+        }
+        foreach ($boards as $board) {
+            if ($board->isTraded === 1) {
+                return $board;
+            }
+        }
+
+        return $boards[0] ?? null;
     }
 
     private function normalizeDate(string $date): ?string
     {
         $dt = date_create_immutable($date);
+
         return $dt === false ? null : $dt->format('Y-m-d');
     }
 
     /**
-     * @param array<array{name: string, value: string}> $description
-     * @return array<string, string>
+     * Блок description: [{name, value}] → карта name => value.
+     *
+     * @param array<int, array{name: string, value: mixed}> $description
+     * @return array<string, mixed>
      */
     private function parseDescription(array $description): array
     {
         $fields = [];
         foreach ($description as $item) {
-            $fields[$item['name']] = $item['value'];
+            $fields[$item['name']] = $item['value'] ?? null;
         }
+
         return $fields;
     }
 }

@@ -28,7 +28,7 @@ trait OutputFormatTrait
 
     /**
      * @param array<string> $headers
-     * @param array<array{0: string, 1?: string, 2?: string, 3?: string, 4?: string, 5?: string}> $rows
+     * @param array<array-key, array<array-key, scalar|null>> $rows
      */
     private function outputFormat(
         OutputInterface $output,
@@ -47,7 +47,7 @@ trait OutputFormatTrait
 
     /**
      * @param array<string> $headers
-     * @param array<array{0: string, 1?: string, 2?: string, 3?: string, 4?: string, 5?: string}> $rows
+     * @param array<array-key, array<array-key, scalar|null>> $rows
      */
     private function outputTextFormat(OutputInterface $output, array $headers, array $rows, ?string $title): int
     {
@@ -66,7 +66,7 @@ trait OutputFormatTrait
 
     /**
      * @param array<string> $headers
-     * @param array<array{0: string, 1?: string, 2?: string, 3?: string, 4?: string, 5?: string}> $rows
+     * @param array<array-key, array<array-key, scalar|null>> $rows
      */
     private function outputJsonFormat(OutputInterface $output, array $headers, array $rows): int
     {
@@ -79,14 +79,14 @@ trait OutputFormatTrait
         }, $rows);
 
         $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
-        $output->writeln($json ?: '[]');
+        $output->writeln($json === false ? '[]' : $json);
 
         return 0;
     }
 
     /**
      * @param array<string> $headers
-     * @param array<array{0: string, 1?: string, 2?: string, 3?: string, 4?: string, 5?: string}> $rows
+     * @param array<array-key, array<array-key, scalar|null>> $rows
      */
     private function outputCsvFormat(OutputInterface $output, array $headers, array $rows): int
     {
@@ -100,7 +100,7 @@ trait OutputFormatTrait
     }
 
     /**
-     * @param array<string|null> $row
+     * @param array<array-key, scalar|null> $row
      */
     private function csvRow(array $row): string
     {
@@ -118,7 +118,7 @@ trait OutputFormatTrait
 
     /**
      * @param array<string> $headers
-     * @param array<array{0: string, 1?: string, 2?: string, 3?: string, 4?: string, 5?: string}> $rows
+     * @param array<array-key, array<array-key, scalar|null>> $rows
      */
     private function outputMdFormat(OutputInterface $output, array $headers, array $rows, ?string $title): int
     {

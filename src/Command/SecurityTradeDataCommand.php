@@ -33,6 +33,9 @@ final class SecurityTradeDataCommand extends Command
     {
         $this
             ->addArgument('security', InputArgument::REQUIRED, 'Security ticker')
+            ->addOption('engine', null, InputOption::VALUE_OPTIONAL, 'Engine (stock, currency)', 'stock')
+            ->addOption('market', null, InputOption::VALUE_OPTIONAL, 'Market (shares, bonds)', 'shares')
+            ->addOption('board', null, InputOption::VALUE_OPTIONAL, 'Board (TQBR, TQCB)', 'TQBR')
             ->addOption('format', 'f', InputOption::VALUE_OPTIONAL, 'Output format: table, json, csv, md', 'table');
     }
 
@@ -41,8 +44,16 @@ final class SecurityTradeDataCommand extends Command
     {
         /** @var string $security */
         $security = $input->getArgument('security');
+        /** @var string $engine */
+        $engine = $input->getOption('engine');
+        /** @var string $market */
+        $market = $input->getOption('market');
+        /** @var string $board */
+        $board = $input->getOption('board');
         $format = $this->getFormat($input);
-        $result = $this->securityService->getTradeData($security);
+
+        // Облигации торгуются на другой площадке: --market bonds --board TQCB.
+        $result = $this->securityService->getTradeData($security, $engine, $market, $board);
 
         if (!$result->success) {
             $output->writeln(sprintf('<error>%s</error>', $result->error ?? 'Unknown error'));

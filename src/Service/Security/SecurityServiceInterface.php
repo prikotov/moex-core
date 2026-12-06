@@ -14,11 +14,35 @@ interface SecurityServiceInterface
 {
     public function search(string $query): SecuritySearchResult;
 
+    /**
+     * Поиск с ранжированием (SearchRanker) и фильтрами: по типу бумаги
+     * (common_share, preferred_share, bond, …) и только торгуемые.
+     */
+    public function searchRanked(
+        string $query,
+        ?string $type = null,
+        bool $tradedOnly = false
+    ): SecuritySearchResult;
+
     public function getSpecification(string $security): SecuritySpecificationsResult;
 
-    public function getTradeData(string $security): SecurityTradeDataResult;
+    /**
+     * @param string $engine режим (stock, currency, …)
+     * @param string $market рынок режима (shares, bonds, …)
+     * @param string $board площадка (TQBR, TQCB, …)
+     */
+    public function getTradeData(
+        string $security,
+        string $engine = 'stock',
+        string $market = 'shares',
+        string $board = 'TQBR'
+    ): SecurityTradeDataResult;
 
     public function getAggregates(string $security, ?string $date = null): SecurityAggregatesResult;
 
-    public function getIndices(string $security): SecurityIndicesResult;
+    /**
+     * @param bool $onlyActual true — только действующие индексы (параметр ISS only_actual=1);
+     *                         false — все записи, включая исключённые (isActive=false)
+     */
+    public function getIndices(string $security, bool $onlyActual = true): SecurityIndicesResult;
 }
