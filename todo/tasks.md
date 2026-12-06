@@ -134,6 +134,22 @@ GET /statistics/engines/stock/markets/index/analytics/{INDEXID}.json
 
 ---
 
+### 6. История индексов ISS (reference 61/63)
+**Оценка:** 2h
+
+**Endpoint:**
+```
+GET /history/engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}/dates.json   # reference 61
+GET /history/engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}.json?from=YYYY-MM-DD&start=0   # reference 63
+```
+
+**Задачи:**
+- [x] `Service/Index/IndexHistoryServiceInterface.php` и `IndexHistoryService.php` (2026-12-06, ветка feat/index-history-raw) — сырые блоки `dates`, `history`, `history.cursor`
+- [x] `Service/Index/Dto/IndexHistoryDatesRawDto.php` и `IndexHistoryPageRawDto.php` — строки без кастов, `request` — путь и параметры запроса
+- [x] Тесты `tests/Service/Index/IndexHistoryServiceTest.php` — payload живых ответов (проверено 2026-12-06)
+
+---
+
 ## Структура сервисов
 
 ```

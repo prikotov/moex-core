@@ -81,6 +81,12 @@ $candles = new CandleService($component);
 $history = $candles->getCandles('SBER', '2026-01-01', '2026-06-30', '24', maxPages: 8, mainSessionOnly: true);
 $history->pages;        // сколько запросов к ISS
 $history->truncated;    // история оборвана по maxPages
+
+$indexHistory = new IndexHistoryService($component);
+$dates = $indexHistory->getIndexHistoryDates('IMOEX', 'SNDX')->dates;           // from, till истории индекса
+$page = $indexHistory->getIndexHistoryPage('IMOEX', 'SNDX', '2026-12-01', 0);    // до 100 строк + history.cursor
+$page->history;        // сырые строки без кастов: TRADEDATE, CLOSE, OPEN, HIGH, LOW, VALUE, ...
+$page->cursor;         // INDEX, TOTAL, PAGESIZE — следующая страница: start = INDEX + PAGESIZE
 ```
 
 | Сервис | Методы |
@@ -90,6 +96,7 @@ $history->truncated;    // история оборвана по maxPages
 | `ScheduleService` | `getTradingSchedule`, `getWorkingDays` |
 | `IndexAnalyticsService` | `getIndexAnalyticsList`, `getIndexAnalyticsComposition` |
 | `EngineDescriptionService` | `getEngineDescription` |
+| `IndexHistoryService` | `getIndexHistoryDates`, `getIndexHistoryPage` |
 
 ## Особенности ISS
 
@@ -103,6 +110,8 @@ $history->truncated;    // история оборвана по maxPages
 - `aggregates` с `date=сегодня` отвечает пустым блоком — дата не отправляется.
 - `indices`: параметр `only_actual=1` оставляет действующие индексы; у исключённых `TILL` в прошлом, но поле не пустое.
 - Календарь: `timetable` ставит выходные как рабочие дни (дополнительная сессия), диапазон режется на клиенте, `iss.only=sessions` не работает.
+- `dates.json` (даты доступности истории) в extended-виде — `[{"from": "1997-09-22", "till": "2026-12-04"}]`; без истории — `[{"from": null, "till": null}]` при HTTP 200, не ошибка.
+- `history` — до 100 строк за запрос по возрастанию даты; за пределами `TOTAL` и для неизвестного SECID/площадки — пустой блок и HTTP 200; `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) приходит в том же ответе.
 
 ## Разработка
 
