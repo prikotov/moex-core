@@ -152,23 +152,21 @@ GET /history/engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}
 
 ## Структура сервисов
 
+Актуально на 2026-12-06:
+
 ```
 src/Service/
-├── Security/           # Существует
-│   ├── SecurityServiceInterface.php
-│   ├── SecurityService.php
-│   └── Dto/
-│       ├── CandleDto.php           # NEW
-│       └── GetCandlesResult.php    # NEW
-│
-└── Index/              # NEW
-    ├── IndexServiceInterface.php
-    ├── IndexService.php
+├── Security/           # SecurityService: поиск с ранжированием, спецификация, торговые данные, aggregates, indices
+├── Candle/             # CandleService: страницы свечей, CandleSessionFilter
+├── Schedule/           # ScheduleService: торговый календарь, рабочие дни
+├── Engine/             # EngineDescriptionService: сырые блоки engine / timetable / dailytable
+└── Index/              # Сырые блоки ISS без кастов
+    ├── IndexAnalyticsService.php    # reference 146/147: список индексов, состав индекса
+    ├── IndexHistoryService.php      # reference 61/63: dates.json, страницы history + history.cursor
     └── Dto/
-        ├── IndexWeightDto.php
-        ├── IndexCompositionDto.php
-        └── IndexCandlesResult.php
 ```
+
+Общий разбор ответа ISS — `src/Component/Moex/IssBlocks.php`.
 
 ---
 
@@ -179,7 +177,7 @@ src/Service/
 | `candles <ticker>` | Исторические свечи | P0 | |
 | `index:weight <ticker> <index>` | Вес в индексе | P0 | |
 | `schedule` | Торговый календарь | P1 | ✅ |
-| `index:history <index>` | История индекса | P1 | |
+| `index:history <index>` | История индекса | P1 | библиотечно (`IndexHistoryService`), CLI-команды нет |
 | `index:composition <index>` | Состав индекса | P1 | |
 
 ---
@@ -191,3 +189,5 @@ src/Service/
 | P0 | 3 задачи | 7h |
 | P1 | 2 задачи | 5h |
 | **Всего** | **5 задач** | **12h** |
+
+Вне начального плана (по запросу consuming-проектов): раздел 2 (сектор инструмента) и раздел 6 (история индексов ISS, reference 61/63) — сделаны 2026-12-06.
