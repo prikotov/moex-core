@@ -206,4 +206,4 @@ src/Service/
 | P1 | 2 задачи | 5h |
 | **Всего** | **5 задач** | **12h** |
 
-Вне начального плана (по запросу consuming-проектов): раздел 6 (история индексов ISS, reference 61/63) — сделан 2026-12-06 (PR #13); раздел 2 (сектор инструмента) — сделан 2026-12-06 (PR #12); спецификация инструмента — идентификаторы площадок (`secId`, `boardGroupId`, `marketId`, `engineId`) и `boardsInIssOrder` для паритета с legacy `securities/refresh` — сделано 2026-12-07.
+Вне начального плана (по запросу consuming-проектов): раздел 6 (история индексов ISS, reference 61/63) — сделан 2026-12-06 (PR #13); раздел 2 (сектор инструмента) — сделан 2026-12-06 (PR #12); спецификация инструмента — идентификаторы площадок (`secId`, `boardGroupId`, `marketId`, `engineId`) и `boardsInIssOrder` для паритета с legacy `securities/refresh` — сделано 2026-12-07; hardening getSpecification — decode/отсутствие блока → success=false (2026-12-08).

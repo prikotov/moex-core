@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Moex\Core\Service\Security;
 
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
+use Moex\Core\Component\Moex\IssBlocks;
+use Moex\Core\Exception\InfrastructureException;
 use Moex\Core\Exception\InfrastructureExceptionInterface;
 use Moex\Core\Service\Security\Dto\SecurityAggregateDto;
 use Moex\Core\Service\Security\Dto\SecurityBoardDto;
@@ -62,8 +64,12 @@ final class SecurityService implements SecurityServiceInterface
     {
         $path = sprintf('securities/%s', $security);
         $request = ['path' => $path, 'query' => ['iss.only' => 'description,boards']];
+        $response = sprintf('securities/%s specification', $security);
         try {
             $content = $this->moexComponent->getContent('securities/%s', [$security], $request['query']);
+            $data = IssBlocks::decode($content ?? '', $response);
+            $fields = $this->parseDescription(IssBlocks::rows($data, 'description', $response), $response);
+            $boardsInIssOrder = self::parseBoards(IssBlocks::rows($data, 'boards', $response));
         } catch (InfrastructureExceptionInterface $e) {
             return new SecuritySpecificationsResult(
                 success: false,
@@ -71,10 +77,6 @@ final class SecurityService implements SecurityServiceInterface
                 request: $request,
             );
         }
-        $data = json_decode($content ?? '', true);
-        $description = is_array($data[1]['description'] ?? null) ? $data[1]['description'] : [];
-        $fields = $this->parseDescription($description);
-        $boardsInIssOrder = self::parseBoards(is_array($data[1]['boards'] ?? null) ? $data[1]['boards'] : []);
         $boards = self::sortBoards($boardsInIssOrder);
 
         $specification = new SecuritySpecificationDto(
@@ -335,9 +337,7 @@ final class SecurityService implements SecurityServiceInterface
     }
 
     /**
-     * Площадки бумаги в порядке ответа ISS.
-     *
-     * @param array<int, array<string, mixed>> $rows
+     * @param list<array<string, null|scalar>> $rows
      * @return list<SecurityBoardDto>
      */
     private static function parseBoards(array $rows): array
@@ -413,16 +413,26 @@ final class SecurityService implements SecurityServiceInterface
     }
 
     /**
-     * Блок description: [{name, value}] → карта name => value.
+     * Блок description: [{name, value}] → карта name => value; дубликат имени
+     * оставляет последнее значение. Нестрокое имя строки — ошибка ответа, а не
+     * пустая карта.
      *
-     * @param array<int, array{name: string, value: mixed}> $description
+     * @param list<array<string, null|scalar>> $rows
      * @return array<string, mixed>
      */
-    private function parseDescription(array $description): array
+    private function parseDescription(array $rows, string $response): array
     {
         $fields = [];
-        foreach ($description as $item) {
-            $fields[$item['name']] = $item['value'] ?? null;
+        foreach ($rows as $item) {
+            $name = $item['name'] ?? null;
+            if (!is_string($name)) {
+                throw new InfrastructureException(sprintf(
+                    'Row of block "description" has non-string "name" in MOEX ISS %s',
+                    $response
+                ));
+            }
+
+            $fields[$name] = $item['value'] ?? null;
         }
 
         return $fields;
