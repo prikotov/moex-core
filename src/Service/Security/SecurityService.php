@@ -74,7 +74,8 @@ final class SecurityService implements SecurityServiceInterface
         $data = json_decode($content ?? '', true);
         $description = is_array($data[1]['description'] ?? null) ? $data[1]['description'] : [];
         $fields = $this->parseDescription($description);
-        $boards = self::parseBoards(is_array($data[1]['boards'] ?? null) ? $data[1]['boards'] : []);
+        $boardsInIssOrder = self::parseBoards(is_array($data[1]['boards'] ?? null) ? $data[1]['boards'] : []);
+        $boards = self::sortBoards($boardsInIssOrder);
 
         $specification = new SecuritySpecificationDto(
             secid: $fields['SECID'] ?? '',
@@ -96,6 +97,7 @@ final class SecurityService implements SecurityServiceInterface
             description: $fields,
             boards: $boards,
             primaryBoard: self::primaryBoard($boards),
+            boardsInIssOrder: $boardsInIssOrder,
         );
 
         return new SecuritySpecificationsResult(
@@ -333,10 +335,10 @@ final class SecurityService implements SecurityServiceInterface
     }
 
     /**
-     * Площадки бумаги: основная (is_primary=1) первой, затем торгуемые.
+     * Площадки бумаги в порядке ответа ISS.
      *
      * @param array<int, array<string, mixed>> $rows
-     * @return array<SecurityBoardDto>
+     * @return list<SecurityBoardDto>
      */
     private static function parseBoards(array $rows): array
     {
@@ -355,8 +357,24 @@ final class SecurityService implements SecurityServiceInterface
                 historyFrom: isset($row['history_from']) ? (string)$row['history_from'] : null,
                 historyTill: isset($row['history_till']) ? (string)$row['history_till'] : null,
                 decimals: isset($row['decimals']) ? (int)$row['decimals'] : null,
+                secId: isset($row['secid']) ? (string)$row['secid'] : null,
+                boardGroupId: isset($row['board_group_id']) ? (int)$row['board_group_id'] : null,
+                marketId: isset($row['market_id']) ? (int)$row['market_id'] : null,
+                engineId: isset($row['engine_id']) ? (int)$row['engine_id'] : null,
             );
         }
+
+        return $boards;
+    }
+
+    /**
+     * Основная площадка первой, затем торгуемые; порядок равных сохраняется.
+     *
+     * @param list<SecurityBoardDto> $boards
+     * @return list<SecurityBoardDto>
+     */
+    private static function sortBoards(array $boards): array
+    {
         usort(
             $boards,
             static fn(SecurityBoardDto $a, SecurityBoardDto $b): int
@@ -369,7 +387,7 @@ final class SecurityService implements SecurityServiceInterface
     /**
      * Основная площадка: is_primary=1, иначе первая торгуемая, иначе первая.
      *
-     * @param array<SecurityBoardDto> $boards
+     * @param list<SecurityBoardDto> $boards
      */
     private static function primaryBoard(array $boards): ?SecurityBoardDto
     {

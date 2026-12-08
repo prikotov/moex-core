@@ -7,6 +7,7 @@ namespace Moex\Core\Tests\Service\Security;
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Exception\InfrastructureException;
 use Moex\Core\Service\IssDate;
+use Moex\Core\Service\Security\Dto\SecurityBoardDto;
 use Moex\Core\Service\Security\SecurityService;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -105,6 +106,184 @@ final class SecurityServiceTest extends TestCase
             ['path' => 'securities/SBER', 'query' => ['iss.only' => 'description,boards']],
             $result->request
         );
+    }
+
+    public function testGetSpecificationExposesBoardIdentityFieldsInIssOrder(): void
+    {
+        $json = json_encode([
+            1 => [
+                'description' => [
+                    ['name' => 'SECID', 'value' => 'SBER'],
+                    ['name' => 'NAME', 'value' => 'Сбербанк России ПАО'],
+                    ['name' => 'SHORTNAME', 'value' => 'СберБанк'],
+                    ['name' => 'ISIN', 'value' => 'RU0009029540'],
+                    ['name' => 'REGNUMBER', 'value' => '10301481B'],
+                    ['name' => 'TYPENAME', 'value' => 'Акция'],
+                    ['name' => 'GROUP', 'value' => 'EQ_SHAR'],
+                    ['name' => 'LISTLEVEL', 'value' => '1'],
+                    ['name' => 'ISSUEDATE', 'value' => '2011-04-26'],
+                ],
+                // Порядок строк — как в живом ответе ISS (iss.json=extended, iss.meta=off, 2026-12-07):
+                // основная TQBR не первая. Состав колонок boards — 17, history у TQBR пустой (null).
+                'boards' => [
+                    [
+                        'secid' => 'SBER',
+                        'boardid' => 'TQBS',
+                        'title' => 'Т+: Акции и ДР - (b)',
+                        'board_group_id' => 58,
+                        'market_id' => 1,
+                        'market' => 'shares',
+                        'engine_id' => 1,
+                        'engine' => 'stock',
+                        'is_traded' => 0,
+                        'decimals' => 2,
+                        'history_from' => '2013-03-25',
+                        'history_till' => '2026-12-04',
+                        'listed_from' => '2013-03-25',
+                        'listed_till' => '2026-12-07',
+                        'is_primary' => 0,
+                        'currencyid' => 'RUB',
+                        'unit' => 'M',
+                    ],
+                    [
+                        'secid' => 'SBER',
+                        'boardid' => 'TQBR',
+                        'title' => 'Т+: Акции и ДР - безадрес.',
+                        'board_group_id' => 57,
+                        'market_id' => 1,
+                        'market' => 'shares',
+                        'engine_id' => 1,
+                        'engine' => 'stock',
+                        'is_traded' => 1,
+                        'decimals' => 2,
+                        'history_from' => null,
+                        'history_till' => null,
+                        'listed_from' => '2013-03-25',
+                        'listed_till' => '2026-12-07',
+                        'is_primary' => 1,
+                        'currencyid' => 'RUB',
+                        'unit' => 'M',
+                    ],
+                    [
+                        'secid' => 'SBER',
+                        'boardid' => 'SPEQ',
+                        'title' => 'Поставка по СК (акции)',
+                        'board_group_id' => 125,
+                        'market_id' => 1,
+                        'market' => 'shares',
+                        'engine_id' => 1,
+                        'engine' => 'stock',
+                        'is_traded' => 1,
+                        'decimals' => 6,
+                        'history_from' => '2018-06-29',
+                        'history_till' => '2026-09-18',
+                        'listed_from' => '2018-06-29',
+                        'listed_till' => '2026-12-07',
+                        'is_primary' => 0,
+                        'currencyid' => 'RUB',
+                        'unit' => 'M',
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with('securities/%s', ['SBER'], ['iss.only' => 'description,boards'])
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertTrue($result->success);
+
+        $spec = $result->specifications[0];
+        $this->assertSame(
+            ['TQBS', 'TQBR', 'SPEQ'],
+            array_map(static fn(SecurityBoardDto $board): string => $board->boardId, $spec->boardsInIssOrder)
+        );
+        $this->assertSame(
+            ['TQBR', 'SPEQ', 'TQBS'],
+            array_map(static fn(SecurityBoardDto $board): string => $board->boardId, $spec->boards)
+        );
+        $tqbr = $spec->boardsInIssOrder[1];
+        $this->assertSame('SBER', $tqbr->secId);
+        $this->assertSame(57, $tqbr->boardGroupId);
+        $this->assertSame(1, $tqbr->marketId);
+        $this->assertSame(1, $tqbr->engineId);
+        $this->assertNull($tqbr->historyFrom);
+        $this->assertNull($tqbr->historyTill);
+        $this->assertSame($spec->boards[0], $spec->boardsInIssOrder[1]);
+        $this->assertSame($spec->boards[1], $spec->boardsInIssOrder[2]);
+        $this->assertNotNull($spec->primaryBoard);
+        $this->assertSame('TQBR', $spec->primaryBoard->boardId);
+        $this->assertArrayNotHasKey('unit', get_object_vars($tqbr));
+    }
+
+    public function testGetSpecificationLeavesMissingBoardIdentityFieldsNull(): void
+    {
+        $json = json_encode([
+            1 => [
+                'description' => [
+                    ['name' => 'SECID', 'value' => 'SBER'],
+                ],
+                'boards' => [
+                    [
+                        'boardid' => 'TQBR',
+                        'title' => 'Т+: Акции и ДР - безадрес.',
+                        'engine' => 'stock',
+                        'market' => 'shares',
+                        'is_traded' => 1,
+                        'is_primary' => 1,
+                    ],
+                ],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with('securities/%s', ['SBER'], ['iss.only' => 'description,boards'])
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertTrue($result->success);
+
+        $spec = $result->specifications[0];
+        $this->assertCount(1, $spec->boardsInIssOrder);
+        $board = $spec->boardsInIssOrder[0];
+        $this->assertNull($board->secId);
+        $this->assertNull($board->boardGroupId);
+        $this->assertNull($board->marketId);
+        $this->assertNull($board->engineId);
+    }
+
+    public function testGetSpecificationReturnsEmptyBoardsForUnknownSecurity(): void
+    {
+        $json = json_encode([
+            1 => [
+                'description' => [],
+                'boards' => [],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with('securities/%s', ['ZZZZZZ'], ['iss.only' => 'description,boards'])
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('ZZZZZZ');
+
+        $this->assertTrue($result->success);
+        $this->assertNull($result->error);
+
+        $spec = $result->specifications[0];
+        $this->assertSame([], $spec->boards);
+        $this->assertSame([], $spec->boardsInIssOrder);
+        $this->assertSame([], $spec->description);
+        $this->assertNull($spec->primaryBoard);
     }
 
     public function testGetSpecificationReturnsErrorOnException(): void

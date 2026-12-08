@@ -75,6 +75,8 @@ $security = new SecurityService($component);
 $result = $security->getSpecification('SBER');          // success, error, request
 $spec = $result->specifications[0];
 $primary = $spec->primaryBoard?->boardId;               // TQBR
+$spec->boardsInIssOrder;  // площадки в порядке ISS (secId, boardGroupId, marketId, engineId); boards — те же объекты,
+                           // отсортированы по (is_primary, is_traded)
 $url = IssUrl::build(IssUrl::DEFAULT_BASE_URL, $result->request['path'] ?? '', [], $result->request['query'] ?? []);
 
 $found = $security->searchRanked('LSRG', 'common_share', tradedOnly: true)->securities;
@@ -103,7 +105,7 @@ $page->cursor;         // INDEX, TOTAL, PAGESIZE — следующая стра
 
 ## Особенности ISS
 
-Проверено живьём 2026-12-03 и 2026-12-06; учтено в коде:
+Проверено живьём 2026-12-03, 2026-12-06 и 2026-12-07; учтено в коде:
 
 - Ответ `[{meta}, {блок: [строки]}]` при `iss.json=extended`; без суффикса `.json` ISS отдаёт XML.
 - Поиск отдаёт до 100 строк без сортировки по релевантности; параметр `group` игнорируется. Ранжирование и фильтры — на клиенте (`SearchRanker`).
@@ -115,6 +117,9 @@ $page->cursor;         // INDEX, TOTAL, PAGESIZE — следующая стра
 - Календарь: `timetable` ставит выходные как рабочие дни (дополнительная сессия), диапазон режется на клиенте, `iss.only=sessions` не работает.
 - `dates.json` (даты доступности истории) в extended-виде — `[{"from": "1997-09-22", "till": "2026-12-04"}]`; без истории — `[{"from": null, "till": null}]` при HTTP 200, не ошибка.
 - `history` — 100 строк за запрос (по умолчанию; `limit` меняет `PAGESIZE`), по возрастанию даты, без `from` — самые старые (IMOEX/SNDX: с 1997-09-22); за пределами `TOTAL` и для неизвестного SECID/площадки — пустой блок и HTTP 200; `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) приходит в том же ответе. Проверено живьём 2026-12-06.
+- `securities/{SECID}` (`iss.only=description,boards`): `description.value` — всегда строки (числа и даты тоже), состав полей зависит от типа бумаги — 23–28 имён (у акции — `ISIN`, `ISSUESIZE`, `REGNUMBER`, флаги сессий; у индекса — `CALCMODE`, `INITIALVALUE`, `INITIALD`, `TRADINGSESSION`); порядок — `sort_order` ISS. Проверено живьём 2026-12-07.
+- `boards` — 17 колонок: `secid, boardid, title, board_group_id, market_id, market, engine_id, engine, is_traded, decimals, history_from, history_till, listed_from, listed_till, is_primary, currencyid, unit`; флаги и id — JSON int, даты — строки `YYYY-MM-DD`, `history_from/history_till/currencyid` могут быть `null`; `unit` в DTO не переносится. Проверено живьём 2026-12-07.
+- Неизвестный SECID → HTTP 200 с пустыми `description.data=[]` и `boards.data=[]`: `getSpecification` возвращает `success=true` с пустыми картами — success не означает наличие бумаги. У активного режима `listed_till` продвигается вместе с датой ответа (равен ей), у делистингового остаётся исторической датой — это бизнес-дата ISS, не отметка синхронизации. Проверено живьём 2026-12-07.
 
 ## Разработка
 
