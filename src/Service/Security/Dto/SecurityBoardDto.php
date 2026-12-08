@@ -22,6 +22,10 @@ final readonly class SecurityBoardDto
         public ?string $historyFrom = null,
         public ?string $historyTill = null,
         public ?int $decimals = null,
+        public ?string $secId = null,
+        public ?int $boardGroupId = null,
+        public ?int $marketId = null,
+        public ?int $engineId = null,
     ) {
     }
 }

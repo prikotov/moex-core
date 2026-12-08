@@ -9,6 +9,7 @@ final readonly class SecuritySpecificationDto
     /**
      * @param array<string, mixed> $description все поля блока description: name => value
      * @param array<SecurityBoardDto> $boards площадки бумаги, основная первая
+     * @param list<SecurityBoardDto> $boardsInIssOrder те же объекты, что в boards, но в порядке ответа ISS
      */
     public function __construct(
         public string $secid,
@@ -30,6 +31,7 @@ final readonly class SecuritySpecificationDto
         public array $description = [],
         public array $boards = [],
         public ?SecurityBoardDto $primaryBoard = null,
+        public array $boardsInIssOrder = [],
     ) {
     }
 }
