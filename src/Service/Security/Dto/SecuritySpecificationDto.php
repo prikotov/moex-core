@@ -8,7 +8,7 @@ final readonly class SecuritySpecificationDto
 {
     /**
      * @param array<string, mixed> $description все поля блока description: name => value
-     * @param array<SecurityBoardDto> $boards площадки бумаги, основная первая
+     * @param list<SecurityBoardDto> $boards площадки бумаги, основная первая, затем торгуемые
      * @param list<SecurityBoardDto> $boardsInIssOrder те же объекты, что в boards, но в порядке ответа ISS
      */
     public function __construct(

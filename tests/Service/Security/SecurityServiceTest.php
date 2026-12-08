@@ -166,19 +166,19 @@ final class SecurityServiceTest extends TestCase
                     ],
                     [
                         'secid' => 'SBER',
-                        'boardid' => 'SMAL',
-                        'title' => 'SMAL: Акции - Маркет-мейкер',
-                        'board_group_id' => 21,
+                        'boardid' => 'SPEQ',
+                        'title' => 'Поставка по СК (акции)',
+                        'board_group_id' => 125,
                         'market_id' => 1,
                         'market' => 'shares',
                         'engine_id' => 1,
                         'engine' => 'stock',
-                        'is_traded' => 0,
-                        'decimals' => 2,
-                        'history_from' => '2011-11-21',
-                        'history_till' => '2025-07-31',
-                        'listed_from' => '2011-11-21',
-                        'listed_till' => '2025-08-01',
+                        'is_traded' => 1,
+                        'decimals' => 6,
+                        'history_from' => '2018-06-29',
+                        'history_till' => '2026-09-18',
+                        'listed_from' => '2018-06-29',
+                        'listed_till' => '2026-12-07',
                         'is_primary' => 0,
                         'currencyid' => 'RUB',
                         'unit' => 'M',
@@ -199,11 +199,11 @@ final class SecurityServiceTest extends TestCase
 
         $spec = $result->specifications[0];
         $this->assertSame(
-            ['TQBS', 'TQBR', 'SMAL'],
+            ['TQBS', 'TQBR', 'SPEQ'],
             array_map(static fn(SecurityBoardDto $board): string => $board->boardId, $spec->boardsInIssOrder)
         );
         $this->assertSame(
-            ['TQBR', 'TQBS', 'SMAL'],
+            ['TQBR', 'SPEQ', 'TQBS'],
             array_map(static fn(SecurityBoardDto $board): string => $board->boardId, $spec->boards)
         );
         $tqbr = $spec->boardsInIssOrder[1];
@@ -214,6 +214,7 @@ final class SecurityServiceTest extends TestCase
         $this->assertNull($tqbr->historyFrom);
         $this->assertNull($tqbr->historyTill);
         $this->assertSame($spec->boards[0], $spec->boardsInIssOrder[1]);
+        $this->assertSame($spec->boards[1], $spec->boardsInIssOrder[2]);
         $this->assertNotNull($spec->primaryBoard);
         $this->assertSame('TQBR', $spec->primaryBoard->boardId);
         $this->assertArrayNotHasKey('unit', get_object_vars($tqbr));

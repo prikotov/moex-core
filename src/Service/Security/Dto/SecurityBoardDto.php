@@ -6,6 +6,8 @@ namespace Moex\Core\Service\Security\Dto;
 
 /**
  * Площадка торговли бумаги из блока boards спецификации.
+ *
+ * Имя `secId` (а не `secid`, как в остальных DTO) — по legacy-контракту consuming-проекта.
  */
 final readonly class SecurityBoardDto
 {

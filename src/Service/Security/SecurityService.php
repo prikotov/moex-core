@@ -387,7 +387,7 @@ final class SecurityService implements SecurityServiceInterface
     /**
      * Основная площадка: is_primary=1, иначе первая торгуемая, иначе первая.
      *
-     * @param array<SecurityBoardDto> $boards
+     * @param list<SecurityBoardDto> $boards
      */
     private static function primaryBoard(array $boards): ?SecurityBoardDto
     {

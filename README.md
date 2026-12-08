@@ -75,7 +75,8 @@ $security = new SecurityService($component);
 $result = $security->getSpecification('SBER');          // success, error, request
 $spec = $result->specifications[0];
 $primary = $spec->primaryBoard?->boardId;               // TQBR
-$spec->boardsInIssOrder;  // площадки в порядке ISS; boards — те же объекты, отсортированы по (is_primary, is_traded)
+$spec->boardsInIssOrder;  // площадки в порядке ISS (secId, boardGroupId, marketId, engineId); boards — те же объекты,
+                           // отсортированы по (is_primary, is_traded)
 $url = IssUrl::build(IssUrl::DEFAULT_BASE_URL, $result->request['path'] ?? '', [], $result->request['query'] ?? []);
 
 $found = $security->searchRanked('LSRG', 'common_share', tradedOnly: true)->securities;
