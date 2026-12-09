@@ -300,6 +300,83 @@ final class SecurityServiceTest extends TestCase
         $this->assertEmpty($result->specifications);
     }
 
+    public function testGetSpecificationReturnsErrorOnInvalidJson(): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn('not a json');
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertFalse($result->success);
+        $this->assertStringContainsString('Failed to decode', $result->error ?? '');
+        $this->assertEmpty($result->specifications);
+    }
+
+    public function testGetSpecificationReturnsErrorWhenDescriptionBlockMissing(): void
+    {
+        $json = json_encode([
+            1 => [
+                'boards' => [],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertFalse($result->success);
+        $this->assertStringContainsString('Block "description" not found', $result->error ?? '');
+        $this->assertEmpty($result->specifications);
+    }
+
+    public function testGetSpecificationReturnsErrorOnNonStringDescriptionName(): void
+    {
+        $json = json_encode([
+            1 => [
+                'description' => [
+                    ['value' => 'SBER'],
+                ],
+                'boards' => [],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertFalse($result->success);
+        $this->assertStringContainsString('non-string "name"', $result->error ?? '');
+        $this->assertEmpty($result->specifications);
+    }
+
+    public function testGetSpecificationReturnsErrorWhenBoardsBlockMissing(): void
+    {
+        $json = json_encode([
+            1 => [
+                'description' => [],
+            ],
+        ]);
+
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($json);
+
+        $result = $this->service->getSpecification('SBER');
+
+        $this->assertFalse($result->success);
+        $this->assertStringContainsString('Block "boards" not found', $result->error ?? '');
+        $this->assertEmpty($result->specifications);
+    }
+
     public function testGetTradeDataReturnsTradeDataDto(): void
     {
         $json = json_encode([
