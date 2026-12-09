@@ -55,6 +55,31 @@ final class IssBlocks
      */
     public static function rows(array $data, string $blockName, string $response, string $context = ''): array
     {
+        $rows = self::tryRows($data, $blockName, $response, $context);
+        if ($rows === null) {
+            throw new InfrastructureException(sprintf(
+                'Block "%s" not found in MOEX ISS %s response%s',
+                $blockName,
+                $response,
+                $context
+            ));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Строки необязательного блока: null — блока нет в ответе, [] — блок есть и пуст.
+     * Блок, который есть, но не является массивом, — ошибка ответа, как в rows().
+     *
+     * @param array<array-key, mixed> $data
+     * @param string $response название ответа, входит в тексты исключений
+     * @param string $context уточнение запроса; входит в тексты исключений
+     *
+     * @return list<array<string, null|scalar>>|null
+     */
+    public static function tryRows(array $data, string $blockName, string $response, string $context = ''): ?array
+    {
         foreach ($data as $element) {
             if (!is_array($element) || !array_key_exists($blockName, $element)) {
                 continue;
@@ -75,11 +100,6 @@ final class IssBlocks
             return $rows;
         }
 
-        throw new InfrastructureException(sprintf(
-            'Block "%s" not found in MOEX ISS %s response%s',
-            $blockName,
-            $response,
-            $context
-        ));
+        return null;
     }
 }

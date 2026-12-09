@@ -38,6 +38,24 @@ interface SecurityServiceInterface
         string $board = 'TQBR'
     ): SecurityTradeDataResult;
 
+    /**
+     * Сырые строки блоков securities, marketdata, marketdata_yields и dataversion ответа
+     * engines/{engine}/markets/{market}/boards/{board}/securities/{security} без фильтров колонок
+     * (без iss.only и *.columns): значения без кастов, порядок строк — как в ответе ISS.
+     * Отсутствие или битость обязательных блоков securities и marketdata — success=false;
+     * отсутствие marketdata_yields или dataversion — не ошибка (список пуст, marketdataYieldsPresent=false).
+     *
+     * @param string $engine режим (stock, currency, …)
+     * @param string $market рынок режима (shares, bonds, …)
+     * @param string $board площадка (TQBR, TQCB, …)
+     */
+    public function getBoardSecuritiesRaw(
+        string $security,
+        string $engine,
+        string $market,
+        string $board
+    ): BoardSecuritiesRawResult;
+
     public function getAggregates(string $security, ?string $date = null): SecurityAggregatesResult;
 
     /**

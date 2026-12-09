@@ -8,6 +8,7 @@ use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Component\Moex\IssBlocks;
 use Moex\Core\Exception\InfrastructureException;
 use Moex\Core\Exception\InfrastructureExceptionInterface;
+use Moex\Core\Service\Security\Dto\BoardSecuritiesRawDto;
 use Moex\Core\Service\Security\Dto\SecurityAggregateDto;
 use Moex\Core\Service\Security\Dto\SecurityBoardDto;
 use Moex\Core\Service\Security\Dto\SecurityIndexDto;
@@ -24,6 +25,7 @@ final class SecurityService implements SecurityServiceInterface
         'securities' => 'BOARDID,BOARDNAME,SECID,SHORTNAME,SECNAME,PREVPRICE,PREVDATE,PREVLEGALCLOSEPRICE,DECIMALS',
         'marketdata' => 'SECID,BOARDID,OPEN,LOW,HIGH,LAST,VALTODAY,VOLTODAY,NUMTRADES,TIME,SYSTIME',
     ];
+    private const BOARD_SECURITIES_RESPONSE = 'board securities';
 
     public function __construct(
         private readonly MoexIssComponentInterface $moexComponent,
@@ -193,6 +195,44 @@ final class SecurityService implements SecurityServiceInterface
     }
 
     #[Override]
+    public function getBoardSecuritiesRaw(
+        string $security,
+        string $engine,
+        string $market,
+        string $board
+    ): BoardSecuritiesRawResult {
+        $urlData = [$engine, $market, $board, $security];
+        $request = ['path' => sprintf(self::TRADE_DATA_PATH, ...$urlData), 'query' => []];
+        $response = self::BOARD_SECURITIES_RESPONSE;
+        $context = sprintf(' (security: %s, board: %s, engine: %s, market: %s)', $security, $board, $engine, $market);
+        try {
+            $content = $this->moexComponent->getContent(self::TRADE_DATA_PATH, $urlData, []);
+            $data = IssBlocks::decode($content ?? '', $response, $context);
+            $securities = self::rawRows(IssBlocks::rows($data, 'securities', $response, $context));
+            $marketdata = self::rawRows(IssBlocks::rows($data, 'marketdata', $response, $context));
+            $marketdataYields = IssBlocks::tryRows($data, 'marketdata_yields', $response, $context);
+            $dataversion = IssBlocks::tryRows($data, 'dataversion', $response, $context);
+        } catch (InfrastructureExceptionInterface $e) {
+            return new BoardSecuritiesRawResult(
+                success: false,
+                error: $e->getMessage(),
+                request: $request,
+            );
+        }
+
+        return new BoardSecuritiesRawResult(
+            success: true,
+            request: $request,
+            securities: $securities,
+            marketdata: $marketdata,
+            marketdataYields: self::rawRows($marketdataYields ?? []),
+            marketdataYieldsPresent: $marketdataYields !== null,
+            dataversion: self::rawRows($dataversion ?? []),
+            dataversionPresent: $dataversion !== null,
+        );
+    }
+
+    #[Override]
     public function getAggregates(string $security, ?string $date = null): SecurityAggregatesResult
     {
         $request = ['path' => sprintf('securities/%s/aggregates', $security), 'query' => ['iss.only' => 'aggregates']];
@@ -334,6 +374,24 @@ final class SecurityService implements SecurityServiceInterface
             fetched: count($rows),
             matched: count($rankedRows),
         );
+    }
+
+    /**
+     * @param list<array<string, null|scalar>> $rows
+     * @return list<BoardSecuritiesRawDto>
+     */
+    private static function rawRows(array $rows): array
+    {
+        $result = [];
+        foreach ($rows as $row) {
+            $result[] = new BoardSecuritiesRawDto(
+                fields: $row,
+                secid: isset($row['SECID']) ? (string)$row['SECID'] : null,
+                boardid: isset($row['BOARDID']) ? (string)$row['BOARDID'] : null,
+            );
+        }
+
+        return $result;
     }
 
     /**
