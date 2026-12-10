@@ -7,6 +7,8 @@ namespace Moex\Core\Tests\Service\Security;
 use Moex\Core\Component\Moex\MoexIssComponentInterface;
 use Moex\Core\Exception\InfrastructureException;
 use Moex\Core\Service\IssDate;
+use Moex\Core\Service\Security\BoardSecuritiesRawResult;
+use Moex\Core\Service\Security\Dto\BoardSecuritiesRawDto;
 use Moex\Core\Service\Security\Dto\SecurityBoardDto;
 use Moex\Core\Service\Security\SecurityService;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -14,6 +16,98 @@ use PHPUnit\Framework\TestCase;
 
 final class SecurityServiceTest extends TestCase
 {
+    private const BOARD_SECURITIES_PATH = 'engines/%s/markets/%s/boards/%s/securities/%s';
+    private const BOARD_SECURITIES_SBER_URL_DATA = ['stock', 'shares', 'TQBR', 'SBER'];
+    private const BOARD_SECURITIES_SBER_CONTEXT = ' (security: SBER, board: TQBR, engine: stock, market: shares)';
+    private const BOARD_SECURITIES_NOPE_URL_DATA = ['stock', 'shares', 'TQBR', 'NOPE'];
+    private const BOARD_SECURITIES_BOND_URL_DATA = ['stock', 'bonds', 'TQCB', 'RU000A10BK17'];
+
+    /**
+     * Форма payload — extended-вид ISS (iss.meta=off&iss.json=extended): второй элемент содержит блоки
+     * securities / marketdata / marketdata_yields / dataversion списками ассоциативных строк. Состав колонок
+     * securities и marketdata — по legacy-примеру Yii2 stocks; живой ответ заморожен с 2026-12-07 и не проверялся,
+     * колонки marketdata_yields и dataversion в фикстурах условные.
+     */
+    private const BOARD_SECURITIES_PAYLOAD = <<<'JSON'
+        [{"charsetinfo":{"name":"utf-8"}},
+         {"securities":[
+           {"BOARDID":"TQBR","SHORTNAME":"СберБанк","DECIMALS":2,"CURRENCYID":"RUB","SECID":"SBER",
+            "ISIN":"RU0009029540","LOTSIZE":10,"FACEVALUE":3,"STATUS":"N","SECTYPE":"A",
+            "BOARDNAME":"Т+: Акции и ДР - безадрес.",
+            "SECNAME":"Сбербанк России ПАО","LATNAME":"Sberbank","REGNUMBER":"10301481B","REMARKS":null,
+            "MARKETCODE":"FOND","INSTRID":"09048","SECTORID":"Oktrg","FACEUNIT":"RUB","ISSUESIZE":21574696000,
+            "LISTLEVEL":1,"MINSTEP":0.01,"PREVPRICE":267.45,"PREVDATE":"2026-12-08","SETTLEDATE":"2026-12-09",
+            "PREVWAPRICE":267.11,"PREVLEGALCLOSEPRICE":265.1,"PREVADMITTEDQUOTE":267.0},
+           {"BOARDID":"TQBR","SECID":"SBER","SHORTNAME":"СберБанк","PREVPRICE":268.1,"PREVDATE":"2026-12-09"}],
+          "marketdata":[
+           {"BOARDID":"TQBR","SECID":"SBER","TRADINGSTATUS":"T","OPEN":268.0,"LOW":265.5,"HIGH":270.0,"LAST":269.0,
+            "BID":null,"OFFER":null,"VALTODAY":15000000000.75,"VALTODAY_RUR":15000000000.75,"VALTODAY_USD":null,
+            "VOLTODAY":5500,"NUMTRADES":1200,"WAPRICE":268.31,"MARKETPRICE":269.0,"MARKETPRICETODAY":268.87,
+            "LASTTOPREVPRICE":1.55,"TIME":"18:39:59","SYSTIME":"2026-12-08 18:40:01","SEQNUM":11720766,
+            "CLOSINGAUCTIONPRICE":null,"CLOSINGAUCTIONVOLUME":null,"ETFSETTLECURRENCY":"",
+            "NUMBIDS":null,"NUMOFFERS":null}],
+          "dataversion":[{"seqnum":"11720766","msgdate":"2026-12-08 18:40:01"}]}]
+        JSON;
+
+    private const BOARD_SECURITIES_ROW_EXPECTED = [
+        'BOARDID' => 'TQBR',
+        'SHORTNAME' => 'СберБанк',
+        'DECIMALS' => 2,
+        'CURRENCYID' => 'RUB',
+        'SECID' => 'SBER',
+        'ISIN' => 'RU0009029540',
+        'LOTSIZE' => 10,
+        'FACEVALUE' => 3,
+        'STATUS' => 'N',
+        'SECTYPE' => 'A',
+        'BOARDNAME' => 'Т+: Акции и ДР - безадрес.',
+        'SECNAME' => 'Сбербанк России ПАО',
+        'LATNAME' => 'Sberbank',
+        'REGNUMBER' => '10301481B',
+        'REMARKS' => null,
+        'MARKETCODE' => 'FOND',
+        'INSTRID' => '09048',
+        'SECTORID' => 'Oktrg',
+        'FACEUNIT' => 'RUB',
+        'ISSUESIZE' => 21574696000,
+        'LISTLEVEL' => 1,
+        'MINSTEP' => 0.01,
+        'PREVPRICE' => 267.45,
+        'PREVDATE' => '2026-12-08',
+        'SETTLEDATE' => '2026-12-09',
+        'PREVWAPRICE' => 267.11,
+        'PREVLEGALCLOSEPRICE' => 265.1,
+        'PREVADMITTEDQUOTE' => 267.0,
+    ];
+
+    private const BOARD_MARKETDATA_ROW_EXPECTED = [
+        'BOARDID' => 'TQBR',
+        'SECID' => 'SBER',
+        'TRADINGSTATUS' => 'T',
+        'OPEN' => 268.0,
+        'LOW' => 265.5,
+        'HIGH' => 270.0,
+        'LAST' => 269.0,
+        'BID' => null,
+        'OFFER' => null,
+        'VALTODAY' => 15000000000.75,
+        'VALTODAY_RUR' => 15000000000.75,
+        'VALTODAY_USD' => null,
+        'VOLTODAY' => 5500,
+        'NUMTRADES' => 1200,
+        'WAPRICE' => 268.31,
+        'MARKETPRICE' => 269.0,
+        'MARKETPRICETODAY' => 268.87,
+        'LASTTOPREVPRICE' => 1.55,
+        'TIME' => '18:39:59',
+        'SYSTIME' => '2026-12-08 18:40:01',
+        'SEQNUM' => 11720766,
+        'CLOSINGAUCTIONPRICE' => null,
+        'CLOSINGAUCTIONVOLUME' => null,
+        'ETFSETTLECURRENCY' => '',
+        'NUMBIDS' => null,
+        'NUMOFFERS' => null,
+    ];
     private MoexIssComponentInterface&MockObject $moexComponent;
     private SecurityService $service;
 
@@ -480,6 +574,284 @@ final class SecurityServiceTest extends TestCase
 
         $this->assertFalse($result->success);
         $this->assertStringContainsString('board TQCB (stock/bonds)', (string)$result->error);
+    }
+
+    public function testGetBoardSecuritiesRawReturnsRowsAsUncastMapsInIssOrder(): void
+    {
+        // Блок marketdata_yields отсутствует в ответе (present=false), dataversion есть;
+        // query пуст — фильтров колонок нет.
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(self::BOARD_SECURITIES_PATH, self::BOARD_SECURITIES_SBER_URL_DATA, [])
+            ->willReturn(self::BOARD_SECURITIES_PAYLOAD);
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertTrue($result->success);
+        $this->assertNull($result->error);
+        $this->assertSame(
+            ['path' => 'engines/stock/markets/shares/boards/TQBR/securities/SBER', 'query' => []],
+            $result->request
+        );
+        $this->assertSame(
+            ['SBER', 'SBER'],
+            array_map(static fn (BoardSecuritiesRawDto $row): ?string => $row->secid, $result->securities)
+        );
+        $this->assertSame(
+            ['TQBR', 'TQBR'],
+            array_map(static fn (BoardSecuritiesRawDto $row): ?string => $row->boardid, $result->securities)
+        );
+        $this->assertSame(self::BOARD_SECURITIES_ROW_EXPECTED, $result->securities[0]->fields);
+        $this->assertSame(
+            ['BOARDID' => 'TQBR', 'SECID' => 'SBER', 'SHORTNAME' => 'СберБанк', 'PREVPRICE' => 268.1,
+              'PREVDATE' => '2026-12-09'],
+            $result->securities[1]->fields,
+            'порядок строк — как в ответе; строка с иным набором колонок передаётся как есть'
+        );
+        $this->assertCount(1, $result->marketdata);
+        $this->assertSame('SBER', $result->marketdata[0]->secid);
+        $this->assertSame('TQBR', $result->marketdata[0]->boardid);
+        $this->assertSame(self::BOARD_MARKETDATA_ROW_EXPECTED, $result->marketdata[0]->fields);
+        $this->assertSame([], $result->marketdataYields);
+        $this->assertFalse($result->marketdataYieldsPresent);
+        $this->assertSame(
+            [['seqnum' => '11720766', 'msgdate' => '2026-12-08 18:40:01']],
+            self::fieldsOf($result->dataversion)
+        );
+        $this->assertTrue($result->dataversionPresent, 'блок dataversion есть и непуст');
+    }
+
+    public function testGetBoardSecuritiesRawReturnsSuccessWhenMandatoryBlocksAreEmpty(): void
+    {
+        // Неизвестный SECID: ISS отвечает HTTP 200 и пустые блоки — «бумага не найдена», а не ошибка.
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},{"securities":[],"marketdata":[],"marketdata_yields":[],"dataversion":[]}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(self::BOARD_SECURITIES_PATH, self::BOARD_SECURITIES_NOPE_URL_DATA, [])
+            ->willReturn($payload);
+
+        $result = $this->service->getBoardSecuritiesRaw('NOPE', 'stock', 'shares', 'TQBR');
+
+        $this->assertTrue($result->success);
+        $this->assertNull($result->error);
+        $this->assertSame([], $result->securities);
+        $this->assertSame([], $result->marketdata);
+        $this->assertTrue($result->marketdataYieldsPresent, 'блок marketdata_yields есть и пуст');
+        $this->assertSame([], $result->marketdataYields);
+        $this->assertTrue($result->dataversionPresent, 'блок dataversion есть и пуст');
+        $this->assertSame([], $result->dataversion);
+    }
+
+    public function testGetBoardSecuritiesRawReturnsNonEmptyYieldsRowsAsIsWhenDataversionAbsent(): void
+    {
+        // Непустой marketdata_yields пакет не отбрасывает и не бросает — решение за потребителем.
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},
+             {"securities":[{"BOARDID":"TQCB","SECID":"RU000A10BK17","DECIMALS":2,"LOTSIZE":1000,"FACEVALUE":1000,
+                            "PREVPRICE":99.95,"PREVDATE":"2026-12-08"}],
+              "marketdata":[{"BOARDID":"TQCB","SECID":"RU000A10BK17","TRADINGSTATUS":"T","OPEN":99.9,
+                             "LAST":100.05,"VALTODAY":2450123.5,"VOLTODAY":2450,"SYSTIME":"2026-12-08 18:40:01"}],
+              "marketdata_yields":[{"SECID":"RU000A10BK17","BOARDID":"TQCB","LEGALCLOSEPRICE":99.12,
+                                    "YIELD":7.35,"DURATION":520}]}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(self::BOARD_SECURITIES_PATH, self::BOARD_SECURITIES_BOND_URL_DATA, [])
+            ->willReturn($payload);
+
+        $result = $this->service->getBoardSecuritiesRaw('RU000A10BK17', 'stock', 'bonds', 'TQCB');
+
+        $this->assertTrue($result->success);
+        $this->assertNull($result->error);
+        $this->assertSame(
+            ['path' => 'engines/stock/markets/bonds/boards/TQCB/securities/RU000A10BK17', 'query' => []],
+            $result->request
+        );
+        $this->assertSame(
+            [['BOARDID' => 'TQCB', 'SECID' => 'RU000A10BK17', 'DECIMALS' => 2, 'LOTSIZE' => 1000, 'FACEVALUE' => 1000,
+              'PREVPRICE' => 99.95, 'PREVDATE' => '2026-12-08']],
+            self::fieldsOf($result->securities)
+        );
+        $this->assertSame(
+            [['BOARDID' => 'TQCB', 'SECID' => 'RU000A10BK17', 'TRADINGSTATUS' => 'T', 'OPEN' => 99.9, 'LAST' => 100.05,
+              'VALTODAY' => 2450123.5, 'VOLTODAY' => 2450, 'SYSTIME' => '2026-12-08 18:40:01']],
+            self::fieldsOf($result->marketdata)
+        );
+        $this->assertTrue($result->marketdataYieldsPresent);
+        $this->assertSame(
+            [['SECID' => 'RU000A10BK17', 'BOARDID' => 'TQCB', 'LEGALCLOSEPRICE' => 99.12, 'YIELD' => 7.35,
+              'DURATION' => 520]],
+            self::fieldsOf($result->marketdataYields)
+        );
+        $this->assertSame('RU000A10BK17', $result->marketdataYields[0]->secid);
+        $this->assertSame('TQCB', $result->marketdataYields[0]->boardid);
+        $this->assertSame([], $result->dataversion, 'блока dataversion нет — не ошибка');
+        $this->assertFalse($result->dataversionPresent, 'блока dataversion нет');
+    }
+
+    public function testGetBoardSecuritiesRawLeavesSecidAndBoardidNullWhenRowLacksThem(): void
+    {
+        // В первой строке ключей нет, во второй ключи есть со значением null: secid/boardid — null, не ''.
+        $payload = <<<'JSON'
+            [{"charsetinfo":{"name":"utf-8"}},
+             {"securities":[{"PREVPRICE":267.45,"PREVDATE":"2026-12-08"},
+                            {"BOARDID":null,"SECID":null,"SHORTNAME":"СберБанк","REMARKS":""}],
+              "marketdata":[{"OPEN":268.0,"LAST":null,"BOARDID":""}]}]
+            JSON;
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($payload);
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertTrue($result->success);
+        $this->assertSame([null, null], array_map(
+            static fn (BoardSecuritiesRawDto $row): ?string => $row->secid,
+            $result->securities
+        ));
+        $this->assertSame([null, null], array_map(
+            static fn (BoardSecuritiesRawDto $row): ?string => $row->boardid,
+            $result->securities
+        ));
+        $this->assertSame(['PREVPRICE' => 267.45, 'PREVDATE' => '2026-12-08'], $result->securities[0]->fields);
+        $this->assertSame(
+            ['BOARDID' => null, 'SECID' => null, 'SHORTNAME' => 'СберБанк', 'REMARKS' => ''],
+            $result->securities[1]->fields
+        );
+        $this->assertNull($result->marketdata[0]->secid);
+        $this->assertSame('', $result->marketdata[0]->boardid, 'пустая строка в ответе остаётся пустой строкой');
+        $this->assertSame(['OPEN' => 268.0, 'LAST' => null, 'BOARDID' => ''], $result->marketdata[0]->fields);
+    }
+
+    /** @return iterable<string, array{null|string, string}> */
+    public static function undecodableBoardSecuritiesContentProvider(): iterable
+    {
+        yield 'невалидный JSON' => ['not a json', 'Failed to decode MOEX ISS board securities response'];
+        yield 'не массив' => ['42', 'MOEX ISS board securities response is not an array'];
+        yield 'пустое тело (null)' => [null, 'Failed to decode MOEX ISS board securities response'];
+        yield 'пустое тело (строка)' => ['', 'Failed to decode MOEX ISS board securities response'];
+    }
+
+    /** @dataProvider undecodableBoardSecuritiesContentProvider */
+    public function testGetBoardSecuritiesRawReturnsErrorOnUndecodableContent(
+        ?string $content,
+        string $expectedError
+    ): void {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($content);
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertFailedWithEmptyLists($result);
+        $this->assertStringStartsWith($expectedError . self::BOARD_SECURITIES_SBER_CONTEXT, (string)$result->error);
+    }
+
+    /** @return iterable<string, array{string, string}> */
+    public static function missingMandatoryBlockProvider(): iterable
+    {
+        yield 'блок securities отсутствует' => [
+            '[{"charsetinfo":{"name":"utf-8"}},{"marketdata":[]}]',
+            'Block "securities" not found',
+        ];
+        yield 'блок marketdata отсутствует' => [
+            '[{"charsetinfo":{"name":"utf-8"}},{"securities":[]}]',
+            'Block "marketdata" not found',
+        ];
+    }
+
+    /** @dataProvider missingMandatoryBlockProvider */
+    public function testGetBoardSecuritiesRawReturnsErrorWhenMandatoryBlockMissing(
+        string $payload,
+        string $expectedError
+    ): void {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn($payload);
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertFailedWithEmptyLists($result);
+        $this->assertSame(
+            $expectedError . ' in MOEX ISS board securities response' . self::BOARD_SECURITIES_SBER_CONTEXT,
+            $result->error
+        );
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function brokenBlockProvider(): iterable
+    {
+        yield 'блок securities не список' => ['securities'];
+        yield 'блок marketdata не список' => ['marketdata'];
+        yield 'блок marketdata_yields не список' => ['marketdata_yields'];
+        yield 'блок dataversion не список' => ['dataversion'];
+    }
+
+    /** @dataProvider brokenBlockProvider */
+    public function testGetBoardSecuritiesRawReturnsErrorWhenBlockIsNotAListOfRows(string $block): void
+    {
+        // Битый блок любого из четырёх — ошибка ответа, а не «блока нет»: отсутствие допустимо только целиком.
+        $blocks = ['securities' => [], 'marketdata' => [], 'marketdata_yields' => [], 'dataversion' => []];
+        $blocks[$block] = 'not-a-list';
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->willReturn(json_encode([['charsetinfo' => ['name' => 'utf-8']], $blocks], JSON_THROW_ON_ERROR));
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertFailedWithEmptyLists($result);
+        $this->assertSame(
+            sprintf('Block "%s" is not a list of rows in MOEX ISS board securities response', $block)
+            . self::BOARD_SECURITIES_SBER_CONTEXT,
+            $result->error
+        );
+    }
+
+    public function testGetBoardSecuritiesRawReturnsErrorOnTransportException(): void
+    {
+        $this->moexComponent
+            ->expects($this->once())
+            ->method('getContent')
+            ->with(self::BOARD_SECURITIES_PATH, self::BOARD_SECURITIES_SBER_URL_DATA, [])
+            ->willThrowException(new InfrastructureException('Network error'));
+
+        $result = $this->service->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');
+
+        $this->assertFailedWithEmptyLists($result);
+        $this->assertSame('Network error', $result->error);
+    }
+
+    private function assertFailedWithEmptyLists(BoardSecuritiesRawResult $result): void
+    {
+        $this->assertFalse($result->success);
+        $this->assertNotNull($result->error);
+        $this->assertSame(
+            ['path' => 'engines/stock/markets/shares/boards/TQBR/securities/SBER', 'query' => []],
+            $result->request
+        );
+        $this->assertSame([], $result->securities);
+        $this->assertSame([], $result->marketdata);
+        $this->assertSame([], $result->marketdataYields);
+        $this->assertFalse($result->marketdataYieldsPresent);
+        $this->assertSame([], $result->dataversion);
+    }
+
+    /**
+     * @param list<BoardSecuritiesRawDto> $rows
+     * @return list<array<string, null|scalar>>
+     */
+    private static function fieldsOf(array $rows): array
+    {
+        return array_map(static fn (BoardSecuritiesRawDto $row): array => $row->fields, $rows);
     }
 
     public function testGetAggregatesOmitsDateForToday(): void

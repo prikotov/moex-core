@@ -160,19 +160,38 @@ GET /history/engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}
 а тип `list<array<string, null|scalar>>` в DTO введёт потребителя в заблуждение.
 
 **Задачи:**
-- [ ] `IssBlocks::rows()`: после `is_array` проверять `array_is_list` и бросать `InfrastructureException` с тем же текстом «is not a list of rows»
+- [ ] `IssBlocks::rows()` и `IssBlocks::tryRows()` (tryRows добавлен 2026-12-09 — необязательный блок): после `is_array` проверять `array_is_list` и бросать `InfrastructureException` с тем же текстом «is not a list of rows»
 - [ ] Тесты для всех потребителей: `IndexAnalyticsService`, `EngineDescriptionService`, `IndexHistoryService`
 - [ ] Сверить потребителей в `stocks2` (`FetchMoexIndexesService`, `FetchMoexWorkdaysService`): блок `{}` вместо списка сегодня не встречается в живых ответах
 
 ---
 
+### 8. Сырые строки блоков режима торгов (reference 53)
+
+По запросу consuming-проекта `stocks2` — паритет с legacy `exchange/moex/securities/marketdata` (срез №13):
+типизированный `getTradeData` того же ресурса режет колонки (`iss.only`, `*.columns`) и кастует значения.
+
+**Endpoint:**
+```
+GET /engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}.json   # без query-параметров
+```
+
+**Задачи:**
+- [x] `SecurityServiceInterface::getBoardSecuritiesRaw(security, engine, market, board)` и `SecurityService::getBoardSecuritiesRaw()` (2026-12-09, ветка feat/board-securities-raw) — блоки `securities`, `marketdata`, `marketdata_yields`, `dataversion` без фильтров колонок; `success=false` при отсутствии или битости `securities`/`marketdata`, отсутствие `marketdata_yields`/`dataversion` — не ошибка (`marketdataYieldsPresent=false`, список пуст)
+- [x] `Service/Security/BoardSecuritiesRawResult.php` и `Dto/BoardSecuritiesRawDto.php` — строка как карта имя → значение без кастов, `secid`/`boardid` для матчинга писателем
+- [x] `IssBlocks::tryRows()` — строки необязательного блока или `null`; `rows()` делегирует ему без изменения поведения
+- [x] Тесты `tests/Service/Security/SecurityServiceTest.php` — 15 сценариев на фикстурах extended-вида (живой ответ заморожен с 2026-12-07, не проверялся)
+
+---
+
 ## Структура сервисов
 
-Актуально на 2026-12-06:
+Актуально на 2026-12-09:
 
 ```
 src/Service/
-├── Security/           # SecurityService: поиск с ранжированием, спецификация, торговые данные, aggregates, indices
+├── Security/           # SecurityService: поиск с ранжированием, спецификация, торговые данные, aggregates, indices,
+│                       #   сырые строки блоков режима торгов (getBoardSecuritiesRaw)
 ├── Candle/             # CandleService: страницы свечей, CandleSessionFilter
 ├── Schedule/           # ScheduleService: торговый календарь, рабочие дни
 ├── Engine/             # EngineDescriptionService: сырые блоки engine / timetable / dailytable
@@ -206,4 +225,4 @@ src/Service/
 | P1 | 2 задачи | 5h |
 | **Всего** | **5 задач** | **12h** |
 
-Вне начального плана (по запросу consuming-проектов): раздел 6 (история индексов ISS, reference 61/63) — сделан 2026-12-06 (PR #13); раздел 2 (сектор инструмента) — сделан 2026-12-06 (PR #12); спецификация инструмента — идентификаторы площадок (`secId`, `boardGroupId`, `marketId`, `engineId`) и `boardsInIssOrder` для паритета с legacy `securities/refresh` — сделано 2026-12-07; hardening getSpecification — decode/отсутствие блока → success=false (2026-12-08).
+Вне начального плана (по запросу consuming-проектов): раздел 6 (история индексов ISS, reference 61/63) — сделан 2026-12-06 (PR #13); раздел 2 (сектор инструмента) — сделан 2026-12-06 (PR #12); спецификация инструмента — идентификаторы площадок (`secId`, `boardGroupId`, `marketId`, `engineId`) и `boardsInIssOrder` для паритета с legacy `securities/refresh` — сделано 2026-12-07; hardening getSpecification — decode/отсутствие блока → success=false (2026-12-08); раздел 8 (сырые строки блоков режима торгов, `getBoardSecuritiesRaw`) — сделан 2026-12-09 по запросу `stocks2` (паритет с legacy `securities/marketdata`).

@@ -60,6 +60,11 @@ moex security:candles SBER --from=2026-01-01 --to=2026-06-30 --interval=24 --max
 и параметры запроса к ISS — для ссылки на источник. Исключение — «сырые» сервисы
 (`IndexAnalyticsService`, `EngineDescriptionService`, `IndexHistoryService`): они возвращают блоки ISS
 как есть, без кастов, и при ошибке сети, невалидном JSON или отсутствии блока бросают `InfrastructureException`.
+`SecurityService::getBoardSecuritiesRaw` тоже отдаёт сырые строки — блоки `securities`, `marketdata`,
+`marketdata_yields` и `dataversion` ответа «инструмент на режиме торгов» без `iss.only` и `*.columns`, — но,
+как остальные методы `SecurityService`, не бросает: ошибка сети, невалидный JSON, отсутствие или битость
+`securities`/`marketdata` дают `success: false`; отсутствие `marketdata_yields` или `dataversion` — не ошибка
+(`marketdataYieldsPresent: false`, список пуст).
 
 ```php
 use Moex\Core\Component\Moex\MoexIssComponent;
@@ -82,6 +87,11 @@ $url = IssUrl::build(IssUrl::DEFAULT_BASE_URL, $result->request['path'] ?? '', [
 $found = $security->searchRanked('LSRG', 'common_share', tradedOnly: true)->securities;
 $indices = $security->getIndices('LSRG', onlyActual: false);   // isActive, asOf
 
+$board = $security->getBoardSecuritiesRaw('SBER', 'stock', 'shares', 'TQBR');   // без iss.only и *.columns
+$board->securities;              // list<BoardSecuritiesRawDto>: fields — карта имя → значение без кастов, secid, boardid
+$board->marketdata;
+$board->marketdataYieldsPresent; // false — блока marketdata_yields нет в ответе (не то же, что «пустой»)
+
 $candles = new CandleService($component);
 $history = $candles->getCandles('SBER', '2026-01-01', '2026-06-30', '24', maxPages: 8, mainSessionOnly: true);
 $history->pages;        // сколько запросов к ISS
@@ -96,7 +106,7 @@ $page->cursor;         // INDEX, TOTAL, PAGESIZE — следующая стра
 
 | Сервис | Методы |
 |--------|---------|
-| `SecurityService` | `search`, `searchRanked`, `getSpecification`, `getTradeData`, `getAggregates`, `getIndices` |
+| `SecurityService` | `search`, `searchRanked`, `getSpecification`, `getTradeData`, `getBoardSecuritiesRaw`, `getAggregates`, `getIndices` |
 | `CandleService` | `getCandles` |
 | `ScheduleService` | `getTradingSchedule`, `getWorkingDays` |
 | `IndexAnalyticsService` | `getIndexAnalyticsList`, `getIndexAnalyticsComposition` |
@@ -121,6 +131,7 @@ $page->cursor;         // INDEX, TOTAL, PAGESIZE — следующая стра
 - `securities/{SECID}` (`iss.only=description,boards`): `description.value` — всегда строки (числа и даты тоже), состав полей зависит от типа бумаги — 23–28 имён (у акции — `ISIN`, `ISSUESIZE`, `REGNUMBER`, флаги сессий; у индекса — `CALCMODE`, `INITIALVALUE`, `INITIALD`, `TRADINGSESSION`); порядок — `sort_order` ISS. Проверено живьём 2026-12-07.
 - `boards` — 17 колонок: `secid, boardid, title, board_group_id, market_id, market, engine_id, engine, is_traded, decimals, history_from, history_till, listed_from, listed_till, is_primary, currencyid, unit`; флаги и id — JSON int, даты — строки `YYYY-MM-DD`, `history_from/history_till/currencyid` могут быть `null`; `unit` в DTO не переносится. Проверено живьём 2026-12-07.
 - Неизвестный SECID → HTTP 200 с пустыми `description.data=[]` и `boards.data=[]`: `getSpecification` возвращает `success=true` с пустыми картами — success не означает наличие бумаги. У активного режима `listed_till` продвигается вместе с датой ответа (равен ей), у делистингового остаётся исторической датой — это бизнес-дата ISS, не отметка синхронизации. Проверено живьём 2026-12-07.
+- `engines/{engine}/markets/{market}/boards/{board}/securities/{SECID}` без `iss.only`: ответ содержит блоки `securities`, `marketdata`, `marketdata_yields`, `dataversion`; пустые `securities` и `marketdata` — штатный ответ для неизвестной бумаги, а не ошибка; `getBoardSecuritiesRaw` различает «блока нет» и «пустой» для `marketdata_yields`. Живьём не проверялось (запросы заморожены с 2026-12-07): состав блоков — по legacy-клиенту Yii2 `stocks`, который ждёт все четыре блока.
 
 ## Разработка
 
